@@ -15,6 +15,7 @@ import time
 from datetime import datetime
 
 from agent.i18n import t
+from utils.text import sanitize_display_text
 
 logger = logging.getLogger(__name__)
 
@@ -365,18 +366,39 @@ def _status_line_fragments(cli) -> list:
     return _no_bg(_fit(cli, left + pad + right + ([("", " ")] if right else []), width))
 
 
+def _stream_preview_rows(cli) -> list[str]:
+    limit = getattr(cli, "_cli_stream_preview_lines", 0)
+    if not (limit and cli._agent_running and getattr(cli, "_cli_stream_preview_open", False)):
+        return []
+    from cli import _wrap_panel_text_keep_ws
+    text, _ = getattr(cli, "_cli_stream_preview", ("", False))
+    text = sanitize_display_text(text).rstrip("\n")
+    # At most the final N source lines can contribute to the final N display rows.
+    tail = "\n".join(text.rsplit("\n", limit)[-limit:])
+    return _wrap_panel_text_keep_ws(tail or "…", cli._get_tui_terminal_width() - 1)[-limit:]
+
+
 def modern_input_rules(cli, kb):
-    """The composer's rules and live activity row, plus Tab-to-queue."""
+    """Composer rules, activity, and the busy Tab bindings."""
+    from prompt_toolkit.application import get_app
     from prompt_toolkit.filters import Condition
     from prompt_toolkit.layout import FormattedTextControl, Window
+    from prompt_toolkit.layout.dimension import Dimension
     from hermes_cli.cli_footer_split import FooterSplit
+    from hermes_cli.cli_subagent_monitor import modal_prompt_active
 
     def activity_height() -> int:
         if _activity_running(cli) or cli._get_status_bar_session_title():
             return cli._tui_input_rule_height("top")
         return 0
 
+    def preview_height() -> Dimension:
+        rows = len(_stream_preview_rows(cli))
+        return Dimension(min=0, preferred=rows, max=rows)
+
     top = FooterSplit([
+        Window(FormattedTextControl(lambda: "\n".join(_stream_preview_rows(cli))),
+               height=preview_height, wrap_lines=False, style="class:hint"),
         Window(FormattedTextControl(lambda: _render_safely(activity_fragments, cli)),
                height=activity_height, wrap_lines=False),
         Window(char="─", height=lambda: cli._tui_input_rule_height("top"), style=rule_style),
@@ -384,9 +406,7 @@ def modern_input_rules(cli, kb):
     bottom = Window(char="─", height=lambda: cli._tui_input_rule_height("bottom"), style=rule_style)
 
     def _can_queue() -> bool:
-        from prompt_toolkit.application import get_app
         from cli import _looks_like_slash_command
-        from hermes_cli.cli_subagent_monitor import modal_prompt_active
         buf = get_app().current_buffer
         text = buf.text.strip()
         return bool(getattr(cli, "_agent_running", False) and text and buf.complete_state is None
@@ -402,6 +422,17 @@ def modern_input_rules(cli, kb):
         cli._tui_enter_while_busy(text, images, (text, images) if images else text, mode="queue")
         cli._inline_pastes(buf)
         buf.reset(append_to_history=True)
+        event.app.invalidate()
+
+    def _can_toggle_preview() -> bool:
+        buf = get_app().current_buffer
+        return bool(getattr(cli, "_cli_stream_preview_lines", 0) and cli._agent_running
+                    and not buf.text and buf.complete_state is None and not getattr(cli, "_attached_images", None)
+                    and not modal_prompt_active(cli))
+
+    @kb.add("tab", filter=Condition(_can_toggle_preview), eager=True)
+    def _toggle_preview(event):
+        cli._cli_stream_preview_open = not getattr(cli, "_cli_stream_preview_open", False)
         event.app.invalidate()
 
     return top, bottom

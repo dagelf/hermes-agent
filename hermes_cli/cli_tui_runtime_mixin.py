@@ -193,6 +193,7 @@ class CLITuiRuntimeMixin:
         """Post-turn bookkeeping after chat() returns (normal, error, or interrupt)."""
         from cli import _DIM, _RST, _cprint
         self._agent_running = self._pet_reasoning = False
+        self.__dict__.pop("_cli_stream_preview", None)
         self._sync_program_status()  # setup failures and early returns land here too
         self._sync_program_resume()
         self._spinner_text = self._last_scrollback_tool = ""

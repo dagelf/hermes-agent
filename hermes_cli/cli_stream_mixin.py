@@ -52,6 +52,18 @@ def _terminal_columns(default: int = 80) -> int:
 class CLIStreamMixin:
     """Streaming output, reasoning preview, tool progress callbacks, and busy-command spinner for the interactive CLI"""
 
+    def _remember_stream_preview(self, text: str, *, reasoning: bool = False) -> None:
+        lines = getattr(self, "_cli_stream_preview_lines", 0)
+        if not (lines and self._modern_layout and getattr(self, "_interactive_turn", False)):
+            return
+        tail, was_reasoning = getattr(self, "_cli_stream_preview", ("", reasoning))
+        if tail and reasoning != was_reasoning and not tail.endswith("\n"):
+            tail += "\n"
+        # Bound even an unfinished line of stream output while retaining enough text for reflow.
+        self._cli_stream_preview = ((tail + text)[-512 * lines:], reasoning)
+        if getattr(self, "_cli_stream_preview_open", False):
+            self._invalidate(min_interval=0.05)
+
     def _on_thinking(self, text: str) -> None:
         """Called by agent when thinking starts/stops. Updates TUI spinner."""
         if getattr(getattr(self, "agent", None), "_mute_notification_reply", False):
@@ -268,6 +280,7 @@ class CLIStreamMixin:
         self._reasoning_shown_this_turn = True
         if getattr(self, "_stream_box_opened", False):
             return
+        self._remember_stream_preview(text, reasoning=True)
         if getattr(self, "_modern_layout", False):
             from hermes_cli.cli_modern_layout import reasoning_text_line, separator
             if not getattr(self, "_reasoning_box_opened", False):
@@ -499,6 +512,7 @@ class CLIStreamMixin:
                 fill = w - 2 - HermesCLI._status_bar_display_width(label)
                 _cprint(f"\n{_ACCENT}╭─{label}{'─' * max(fill - 1, 0)}╮{_RST}")
 
+        self._remember_stream_preview(text)
         # Turn-level record of what actually reached the screen; survives _reset_stream_state at
         # tool-call boundaries so an interrupted reply isn't re-rendered as a Panel (#65666).
         self._streamed_text_this_turn = getattr(self, "_streamed_text_this_turn", "") + text

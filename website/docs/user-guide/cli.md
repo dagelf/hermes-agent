@@ -215,6 +215,8 @@ Added multiply; pytest isn't installed here, so I ran the tests directly: 2 pass
 
 Set `display.cli_layout: classic` to keep the boxed reasoning and answer panels and the status bar above the input.
 
+While the modern CLI is working, press Tab on an empty prompt to open or close a live preview above the activity row. It shows the latest streamed answer text and visible reasoning. Set `display.cli_stream_preview_lines` to change the default limit of five lines, or set it to `0` to disable the preview. Tab still queues a typed follow-up.
+
 The welcome banner shows your model, terminal backend, working directory, available tools, and installed skills at a glance.
 
 ### Status Bar

@@ -196,6 +196,49 @@ def test_long_user_message_soft_wraps_so_a_resize_reflows_it(monkeypatch):
         assert any(line.rstrip().endswith("word") and line.count("word") == 60 for line in out[60]), out[60]
 
 
+def test_busy_tab_toggles_a_bounded_preview_of_streamed_text(monkeypatch):
+    from types import SimpleNamespace
+
+    from prompt_toolkit.application import Application
+    from prompt_toolkit.application.current import set_app
+    from prompt_toolkit.buffer import Buffer
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.keys import Keys
+    from prompt_toolkit.layout import BufferControl, Layout, Window
+    from prompt_toolkit.output import DummyOutput
+
+    from cli import HermesCLI
+    from hermes_cli.cli_modern_layout import _stream_preview_rows, modern_input_rules
+
+    cli = HermesCLI.__new__(HermesCLI)
+    cli._modern_layout = cli._agent_running = cli._interactive_turn = cli.show_reasoning = True
+    cli._cli_stream_preview_lines = 2
+    cli.final_response_markdown, cli.show_timestamps = "raw", False
+    cli._reset_stream_state()
+    monkeypatch.setattr("cli._cprint", lambda *_: None)
+    monkeypatch.setattr(cli, "_get_tui_terminal_width", lambda: 80)
+    kb = KeyBindings()
+    modern_input_rules(cli, kb)
+    queue, toggle = [b for b in kb.bindings if b.keys == (Keys.ControlI,)]
+
+    buf = Buffer()
+    with create_pipe_input() as pipe:
+        app = Application(layout=Layout(Window(BufferControl(buffer=buf))), input=pipe, output=DummyOutput())
+        with set_app(app):
+            assert toggle.filter() and not queue.filter()
+            cli._stream_reasoning_delta("first\nsecond\nlatest thought")
+            assert _stream_preview_rows(cli) == []
+            toggle.handler(SimpleNamespace(app=app))
+            assert _stream_preview_rows(cli) == ["second", "latest thought"]
+            cli._stream_delta("answer in progress")
+            assert _stream_preview_rows(cli) == ["latest thought", "answer in progress"]
+            toggle.handler(SimpleNamespace(app=app))
+            assert _stream_preview_rows(cli) == []
+            buf.text = "next prompt"
+            assert queue.filter() and not toggle.filter()
+
+
 def test_tool_rows_keep_the_classic_tool_emoji():
     """Each finished tool row leads with the same emoji the classic ``┊`` row shows (📖 read, 💻
     terminal…); a failed entry swaps it for the red ✗ so failures stay obvious."""
