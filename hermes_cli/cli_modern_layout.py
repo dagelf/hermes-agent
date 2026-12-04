@@ -366,20 +366,29 @@ def _status_line_fragments(cli) -> list:
     return _no_bg(_fit(cli, left + pad + right + ([("", " ")] if right else []), width))
 
 
-def _stream_preview_rows(cli) -> list[str]:
-    limit = getattr(cli, "_cli_stream_preview_lines", 0)
-    if not (limit and cli._agent_running and getattr(cli, "_cli_stream_preview_open", False)):
+def _stream_preview_visible(cli) -> bool:
+    return bool(getattr(cli, "_cli_stream_preview_lines", 0) and getattr(cli, "_agent_running", False)
+                and getattr(cli, "_cli_stream_preview_open", False))
+
+
+def _stream_preview_rows(cli, *, history: bool = False) -> list[str]:
+    if not _stream_preview_visible(cli):
         return []
     from cli import _wrap_panel_text_keep_ws
-    text, _ = getattr(cli, "_cli_stream_preview", ("", False))
+    text = getattr(cli, "_cli_stream_preview", "")
     text = sanitize_display_text(text).rstrip("\n")
-    # At most the final N source lines can contribute to the final N display rows.
-    tail = "\n".join(text.rsplit("\n", limit)[-limit:])
-    return _wrap_panel_text_keep_ws(tail or "…", cli._get_tui_terminal_width() - 1)[-limit:]
+    rows = _wrap_panel_text_keep_ws(text or "…", cli._get_tui_terminal_width() - 1)
+    if history:
+        return rows
+    limit = cli._cli_stream_preview_lines
+    bottom = max(0, len(rows) - limit)
+    top = getattr(cli, "_cli_stream_preview_top", None)
+    start = bottom if top is None else min(top, bottom)
+    return rows[start:start + limit]
 
 
 def modern_input_rules(cli, kb):
-    """Composer rules, activity, and the busy Tab bindings."""
+    """Composer rules, activity, and the live preview bindings."""
     from prompt_toolkit.application import get_app
     from prompt_toolkit.filters import Condition
     from prompt_toolkit.layout import FormattedTextControl, Window
@@ -397,10 +406,10 @@ def modern_input_rules(cli, kb):
         return Dimension(min=0, preferred=rows, max=rows)
 
     top = FooterSplit([
-        Window(FormattedTextControl(lambda: "\n".join(_stream_preview_rows(cli))),
-               height=preview_height, wrap_lines=False, style="class:hint"),
         Window(FormattedTextControl(lambda: _render_safely(activity_fragments, cli)),
                height=activity_height, wrap_lines=False),
+        Window(FormattedTextControl(lambda: "\n".join(_stream_preview_rows(cli))),
+               height=preview_height, wrap_lines=False, style="class:hint"),
         Window(char="─", height=lambda: cli._tui_input_rule_height("top"), style=rule_style),
     ])
     bottom = Window(char="─", height=lambda: cli._tui_input_rule_height("bottom"), style=rule_style)
@@ -433,6 +442,19 @@ def modern_input_rules(cli, kb):
     @kb.add("tab", filter=Condition(_can_toggle_preview), eager=True)
     def _toggle_preview(event):
         cli._cli_stream_preview_open = not getattr(cli, "_cli_stream_preview_open", False)
+        cli._cli_stream_preview_top = None
         event.app.invalidate()
+
+    preview_open = Condition(lambda: _stream_preview_visible(cli) and _can_toggle_preview())
+
+    @kb.add("escape", "up", filter=preview_open, eager=True)
+    @kb.add("escape", "down", filter=preview_open, eager=True)
+    def _scroll_preview(event):
+        bottom = max(0, len(_stream_preview_rows(cli, history=True)) - cli._cli_stream_preview_lines)
+        top = getattr(cli, "_cli_stream_preview_top", None)
+        current = bottom if top is None else min(top, bottom)
+        step = -1 if event.key_sequence[-1].key == "up" else 1
+        target = max(0, min(current + step, bottom))
+        cli._cli_stream_preview_top = None if target == bottom else target
 
     return top, bottom

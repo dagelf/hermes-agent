@@ -6,11 +6,12 @@ any terminal size.
 """
 import asyncio
 
+import pytest
 from prompt_toolkit.application import Application
 from prompt_toolkit.data_structures import Size
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.layout import HSplit, Layout, Window
+from prompt_toolkit.layout import FormattedTextControl, HSplit, Layout, Window
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.screen import WritePosition
 from prompt_toolkit.output.vt100 import Vt100_Output
@@ -51,10 +52,13 @@ def _render_once(layout, kb, style, tty, rows=50, columns=200):
             app.after_render += lambda _: painted.set()
             task = asyncio.create_task(app.run_async())
             await asyncio.wait_for(painted.wait(), 5)
+            screen = app.renderer.last_rendered_screen
             app.exit()
             await asyncio.wait_for(task, 3)
+            assert screen is not None
+            return ["".join(screen.data_buffer[y][x].char for x in range(columns)) for y in range(screen.height)]
 
-    asyncio.run(run())
+    return asyncio.run(run())
 
 
 def test_footer_survives_a_row_appearing_between_measure_and_paint(monkeypatch):
@@ -99,22 +103,102 @@ def test_footer_split_clips_from_the_top_when_minimums_overflow():
     assert sizes == [0, 0, 1, 0, 1], "composer-side rows keep their height; the late top row is clipped"
 
 
-def test_modern_composer_renders_activity_above_a_solid_rule(monkeypatch):
+@pytest.mark.parametrize("preview_open", [True, False])
+def test_modern_composer_puts_activity_and_preview_above_the_rule(monkeypatch, preview_open):
     from cli import HermesCLI
-    from hermes_cli.cli_modern_layout import modern_input_rules
+    from hermes_cli import cli_modern_layout as layout
 
     cli = HermesCLI.__new__(HermesCLI)
     cli._agent_running = True
+    cli._cli_stream_preview_lines = 5
+    cli._cli_stream_preview_open = preview_open
+    cli._cli_stream_preview = "Live thinking text"
     cli._spinner_text = "Waiting for the provider"
     monkeypatch.setattr(cli, "_get_status_bar_session_title", lambda: "Session title")
     monkeypatch.setattr(cli, "_get_tui_terminal_width", lambda: 80)
     kb = KeyBindings()
-    top, _ = modern_input_rules(cli, kb)
+    top, bottom = layout.modern_input_rules(cli, kb)
     tty = _Tty()
-    _render_once(Layout(HSplit([top, Window(height=1)])), kb, None, tty, columns=80)
-
-    lines = tty.text.splitlines()
+    composer = Window(FormattedTextControl("❯ prompt"), height=1)
+    lines = _render_once(Layout(HSplit([top, composer, bottom])), kb, None, tty, columns=80)
     row, activity = next((i, line) for i, line in enumerate(lines) if "Waiting for the provider" in line)
+    if preview_open:
+        assert "Live thinking text" in lines[row + 1]
+    else:
+        assert "Live thinking text" not in tty.text
     assert "Session title" in activity
     assert "─" not in activity
-    assert "─" * 79 in lines[row + 1]  # prompt_toolkit leaves the final column clear.
+    divider_row = row + (2 if preview_open else 1)
+    assert lines[divider_row] == "─" * 80
+    assert lines[divider_row + 1].startswith("❯ prompt")
+
+
+def test_inline_preview_scrolls_with_keys_and_leaves_the_wheel_to_the_terminal(monkeypatch):
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.buffer import Buffer
+    from prompt_toolkit.layout import BufferControl
+
+    from cli import HermesCLI
+    from hermes_cli import cli_modern_layout as layout
+
+    cli = HermesCLI.__new__(HermesCLI)
+    cli._modern_layout = cli._agent_running = True
+    cli._vim_mode = False
+    cli._cli_stream_preview_lines = 2
+    cli._cli_stream_preview = "thought one\nthought two\nthought three\nthought four"
+    cli._spinner_text = "Waiting for the provider"
+    monkeypatch.setattr(cli, "_get_status_bar_session_title", lambda: "")
+    monkeypatch.setattr(cli, "_get_tui_terminal_width", lambda: 80)
+    monkeypatch.delenv("PROMPT_TOOLKIT_NO_CPR", raising=False)
+    tty = _Tty()
+    output = Vt100_Output(tty, lambda: Size(rows=24, columns=80), term="xterm-256color", enable_cpr=False)
+    monkeypatch.setattr("cli._select_classic_cli_pt_output", lambda _: output)
+    kb = KeyBindings()
+    top, bottom = layout.modern_input_rules(cli, kb)
+    composer = Window(BufferControl(buffer=Buffer()), height=1)
+    prompt_layout = Layout(HSplit([top, composer, bottom]), focused_element=composer)
+
+    async def run():
+        with create_pipe_input() as pipe, create_app_session(input=pipe):
+            app = cli._tui_build_application(prompt_layout, kb, None)
+            frames = asyncio.Queue()
+
+            def capture(_):
+                screen = app.renderer.last_rendered_screen
+                if screen is not None:
+                    frames.put_nowait(["".join(screen.data_buffer[y][x].char for x in range(80)).rstrip()
+                                       for y in range(screen.height)])
+
+            async def wait_for_frame(predicate):
+                while True:
+                    lines = await asyncio.wait_for(frames.get(), 3)
+                    if predicate(lines):
+                        return lines
+
+            app.after_render += capture
+            task = asyncio.create_task(app.run_async())
+            try:
+                await wait_for_frame(lambda _: True)
+                pipe.send_text("\t")
+                rows = await wait_for_frame(lambda rows: "thought four" in rows)
+                assert "\x1b[6n" not in tty.text
+                thought_row = rows.index("thought four")
+                pipe.send_text("\x1b[1;3A")  # Alt+Up
+                scrolled = await wait_for_frame(lambda rows: "thought two" in rows)
+                assert scrolled[thought_row - 1:thought_row + 1] == ["thought two", "thought three"]
+                assert scrolled[thought_row + 1] == "─" * 80
+
+                cli._cli_stream_preview += "\nthought five"
+                app.invalidate()
+                assert await wait_for_frame(lambda _: True) == scrolled
+                pipe.send_text("\x1b[1;3B\x1b[1;3B")  # Alt+Down twice
+                await wait_for_frame(lambda rows: "thought five" in rows)
+                pipe.send_text("\t")
+                await wait_for_frame(lambda rows: "thought five" not in rows)
+                assert "\x1b[?1000h" not in tty.text
+                assert "\x1b[?1006h" not in tty.text
+            finally:
+                app.exit()
+                await asyncio.wait_for(task, 3)
+
+    asyncio.run(run())

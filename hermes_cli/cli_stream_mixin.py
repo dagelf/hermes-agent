@@ -52,15 +52,13 @@ def _terminal_columns(default: int = 80) -> int:
 class CLIStreamMixin:
     """Streaming output, reasoning preview, tool progress callbacks, and busy-command spinner for the interactive CLI"""
 
-    def _remember_stream_preview(self, text: str, *, reasoning: bool = False) -> None:
+    def _remember_stream_preview(self, text: str) -> None:
         lines = getattr(self, "_cli_stream_preview_lines", 0)
         if not (lines and self._modern_layout and getattr(self, "_interactive_turn", False)):
             return
-        tail, was_reasoning = getattr(self, "_cli_stream_preview", ("", reasoning))
-        if tail and reasoning != was_reasoning and not tail.endswith("\n"):
-            tail += "\n"
+        tail = getattr(self, "_cli_stream_preview", "")
         # Bound even an unfinished line of stream output while retaining enough text for reflow.
-        self._cli_stream_preview = ((tail + text)[-512 * lines:], reasoning)
+        self._cli_stream_preview = (tail + text)[-512 * lines:]
         if getattr(self, "_cli_stream_preview_open", False):
             self._invalidate(min_interval=0.05)
 
@@ -277,10 +275,10 @@ class CLIStreamMixin:
         from cli import _DIM, _RST, _cprint
         if not text:
             return
+        self._remember_stream_preview(text)
         self._reasoning_shown_this_turn = True
         if getattr(self, "_stream_box_opened", False):
             return
-        self._remember_stream_preview(text, reasoning=True)
         if getattr(self, "_modern_layout", False):
             from hermes_cli.cli_modern_layout import reasoning_text_line, separator
             if not getattr(self, "_reasoning_box_opened", False):
@@ -424,25 +422,23 @@ class CLIStreamMixin:
         # Inside a reasoning block — look for a close tag; keep accumulating because close tags
         # can arrive split across tokens ("</REASONING_SCRATCH" + "PAD>...").
         if getattr(self, "_in_reasoning_block", False):
+            sink = self._stream_reasoning_delta if self.show_reasoning else self._remember_stream_preview
             prefilt_lower = self._stream_prefilt.lower()
             for tag in _CLOSE_TAGS:
                 idx = prefilt_lower.find(tag.lower())
                 if idx != -1:
                     self._in_reasoning_block = False
-                    if self.show_reasoning:
-                        inner = self._stream_prefilt[:idx]
-                        if inner:
-                            self._stream_reasoning_delta(inner)
+                    inner = self._stream_prefilt[:idx]
+                    if inner:
+                        sink(inner)
                     after = self._stream_prefilt[idx + len(tag):]
                     self._stream_prefilt = ""
                     if after:  # re-filter: the remainder could contain another open tag
                         self._stream_delta(after)
                     return
-            # Stream reasoning live when show_reasoning is on; keep only a possible partial
-            # close-tag tail.
+            # Keep only a possible partial close tag. Hidden reasoning goes to the peek alone.
             if len(self._stream_prefilt) > _MAX_CLOSE_TAG_LEN:
-                if self.show_reasoning:
-                    self._stream_reasoning_delta(self._stream_prefilt[:-_MAX_CLOSE_TAG_LEN])
+                sink(self._stream_prefilt[:-_MAX_CLOSE_TAG_LEN])
                 self._stream_prefilt = self._stream_prefilt[-_MAX_CLOSE_TAG_LEN:]
             return
 
@@ -512,7 +508,6 @@ class CLIStreamMixin:
                 fill = w - 2 - HermesCLI._status_bar_display_width(label)
                 _cprint(f"\n{_ACCENT}╭─{label}{'─' * max(fill - 1, 0)}╮{_RST}")
 
-        self._remember_stream_preview(text)
         # Turn-level record of what actually reached the screen; survives _reset_stream_state at
         # tool-call boundaries so an interrupted reply isn't re-rendered as a Panel (#65666).
         self._streamed_text_this_turn = getattr(self, "_streamed_text_this_turn", "") + text

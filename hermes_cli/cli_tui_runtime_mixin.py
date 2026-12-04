@@ -194,6 +194,7 @@ class CLITuiRuntimeMixin:
         from cli import _DIM, _RST, _cprint
         self._agent_running = self._pet_reasoning = False
         self.__dict__.pop("_cli_stream_preview", None)
+        self.__dict__.pop("_cli_stream_preview_top", None)
         self._sync_program_status()  # setup failures and early returns land here too
         self._sync_program_resume()
         self._spinner_text = self._last_scrollback_tool = ""
@@ -472,6 +473,7 @@ class CLITuiRuntimeMixin:
             key_bindings=kb,
             style=style,
             full_screen=False,
+            # Mouse reporting captures wheel events across the entire terminal window.
             mouse_support=False,
             # 0 (default) avoids fighting terminal auto-scroll in non-fullscreen mode.
             refresh_interval=float(CLI_CONFIG.get("display", {}).get("cli_refresh_interval", 0)),

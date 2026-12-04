@@ -232,11 +232,31 @@ def test_busy_tab_toggles_a_bounded_preview_of_streamed_text(monkeypatch):
             toggle.handler(SimpleNamespace(app=app))
             assert _stream_preview_rows(cli) == ["second", "latest thought"]
             cli._stream_delta("answer in progress")
-            assert _stream_preview_rows(cli) == ["latest thought", "answer in progress"]
+            assert _stream_preview_rows(cli) == ["second", "latest thought"]
             toggle.handler(SimpleNamespace(app=app))
             assert _stream_preview_rows(cli) == []
             buf.text = "next prompt"
             assert queue.filter() and not toggle.filter()
+
+
+def test_hidden_inline_reasoning_stays_in_the_peek_only(monkeypatch):
+    from cli import HermesCLI
+    from hermes_cli.cli_modern_layout import _stream_preview_rows
+
+    cli = HermesCLI.__new__(HermesCLI)
+    cli._modern_layout = cli._agent_running = cli._interactive_turn = cli._cli_stream_preview_open = True
+    cli._cli_stream_preview_lines = 5
+    cli.show_reasoning = False
+    cli._reset_stream_state()
+    printed = []
+    monkeypatch.setattr(cli, "_emit_stream_text", printed.append)
+    monkeypatch.setattr(cli, "_get_tui_terminal_width", lambda: 80)
+
+    cli._stream_delta("<think>private thought</thi")
+    cli._stream_delta("nk>visible answer")
+
+    assert printed == ["visible answer"]
+    assert _stream_preview_rows(cli) == ["private thought"]
 
 
 def test_tool_rows_keep_the_classic_tool_emoji():
