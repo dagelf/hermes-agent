@@ -5,6 +5,42 @@ import os
 import sys
 
 
+def select_compatible_resume(args) -> None:
+    """Resolve the resume picker and strict workspace-MRU selection to an ordinary session ID."""
+    from agent.session_source import CLI_FAMILY_SOURCES
+    from hermes_cli.main import _resolve_workspace_key, _session_db
+
+    explicit = getattr(args, "resume", None)
+    continued = getattr(args, "continue_last", None)
+    latest = getattr(args, "resume_last", False)
+    if sum(bool(value) for value in (explicit, continued, latest)) > 1:
+        raise SystemExit("Choose one session selector: --resume, --session, --continue, or --last.")
+    if not (explicit is True or latest):
+        raise SystemExit("--all requires --last or --resume without a session.")
+
+    if not latest and not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise SystemExit("The resume picker needs a terminal. Pass a session ID, title, or --last.")
+
+    if getattr(args, "in_dir", None):
+        apply_in_dir(args)
+        args.in_dir = os.getcwd()
+    workspace = None if getattr(args, "resume_all", False) else _resolve_workspace_key()
+    with _session_db() as db:
+        rows = db.search_sessions(
+            source=sorted(CLI_FAMILY_SOURCES | {"tui"}), workspace_key=workspace,
+            limit=1 if latest else 500, skip_launch_stubs=True,
+        ) if db is not None else []
+    if not rows:
+        raise SystemExit("No saved sessions found. Use 'hermes chat --resume --all' to include other workspaces.")
+    if latest:
+        args.resume = rows[0]["id"]
+        return
+    from hermes_cli.sessions_cmd_browse import _session_browse_picker
+    args.resume = _session_browse_picker(rows)
+    if not args.resume:
+        raise SystemExit(0)
+
+
 def apply_in_dir(args) -> None:
     """--in DIR: chdir first so workspace-scoped lookups key off DIR; pins the session there."""
     in_dir = getattr(args, "in_dir", None)
