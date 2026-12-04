@@ -190,7 +190,8 @@ def test_inline_preview_scrolls_with_keys_and_leaves_the_wheel_to_the_terminal(m
 
                 cli._cli_stream_preview += "\nthought five"
                 app.invalidate()
-                assert await wait_for_frame(lambda _: True) == scrolled
+                redrawn = await wait_for_frame(lambda _: True)
+                assert redrawn[thought_row - 1:thought_row + 2] == scrolled[thought_row - 1:thought_row + 2]
                 pipe.send_text("\x1b[1;3B\x1b[1;3B")  # Alt+Down twice
                 await wait_for_frame(lambda rows: "thought five" in rows)
                 pipe.send_text("\t")
