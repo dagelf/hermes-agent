@@ -1,5 +1,6 @@
 """Canonical projections with demonstrated differences from standalone wire."""
 from typing import Literal
+from pydantic import Field
 
 from .base import JsonValue, Params, Result
 from .common import ProfileParams
@@ -36,6 +37,24 @@ class CanonicalConfigSetParams(ProfileParams):
 
 class CanonicalAttachedImageResult(AttachedImageResult):
     mime: str
+
+
+class EndpointModel(Result):
+    id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/@+%-]{0,255}$")
+    context_length: int | None = Field(default=None, gt=0, le=1_000_000_000)
+    max_completion_tokens: int | None = Field(default=None, gt=0, le=1_000_000_000)
+    supported_parameters: list[str] = Field(default_factory=list, max_length=100)
+
+
+class ModelEndpointParams(CanonicalSessionParams):
+    base_url: str = Field(min_length=1, max_length=2048)
+    model: EndpointModel | None = None
+
+
+class ModelEndpointResult(Result):
+    base_url: str
+    models: list[EndpointModel] = Field(default_factory=list)
+    provider: str | None = None
 
 
 class CanonicalProfileRow(ProfileRow):
@@ -94,6 +113,7 @@ class CanonicalBotCancelResult(Result):
 for _name, _params, _result in (
     ('config.get', ConfigGetParams, CanonicalConfigGetResult),
     ('config.set', CanonicalConfigSetParams, ConfigSetResult),
+    ('model.endpoint', ModelEndpointParams, ModelEndpointResult),
     ('profiles.list', CanonicalProfilesParams, CanonicalProfilesResult),
     ('image.attach_bytes', ImageAttachBytesParams, CanonicalAttachedImageResult),
     ('groups.retry', CanonicalRoomAttemptParams, GroupsRetryResult),

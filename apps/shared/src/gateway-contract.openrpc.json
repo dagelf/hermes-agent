@@ -19006,6 +19006,57 @@
         "title": "EmptyResult",
         "type": "object"
       },
+      "EndpointModel": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+%-]{0,255}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "context_length": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 1000000000,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Context Length"
+          },
+          "max_completion_tokens": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 1000000000,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Completion Tokens"
+          },
+          "supported_parameters": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Supported Parameters",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "EndpointModel",
+        "type": "object"
+      },
       "ErrorPayload": {
         "additionalProperties": false,
         "description": "Every ``_emit(\"error\", \u2026)`` site sets exactly ``message``.",
@@ -25748,6 +25799,83 @@
           "disconnected"
         ],
         "title": "ModelDisconnectResult",
+        "type": "object"
+      },
+      "ModelEndpointParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "base_url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Base Url",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EndpointModel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "session_id",
+          "base_url"
+        ],
+        "title": "ModelEndpointParams",
+        "type": "object"
+      },
+      "ModelEndpointResult": {
+        "additionalProperties": false,
+        "properties": {
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/EndpointModel"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Provider"
+          }
+        },
+        "required": [
+          "base_url"
+        ],
+        "title": "ModelEndpointResult",
         "type": "object"
       },
       "ModelOptionProvider": {
@@ -51621,6 +51749,24 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/KanbanRunResult"
+        }
+      }
+    },
+    {
+      "name": "model.endpoint",
+      "summary": "",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ModelEndpointParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ModelEndpointResult"
         }
       }
     },

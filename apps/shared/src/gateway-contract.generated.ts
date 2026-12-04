@@ -5600,6 +5600,23 @@ export interface CanonicalConfigSetParams {
   confirm_expensive_model?: boolean | null
   scope?: 'session' | 'global' | null
 }
+export interface ModelEndpointParams {
+  profile?: string | null
+  session_id: string
+  base_url: string
+  model?: EndpointModel | null
+}
+export interface EndpointModel {
+  id: string
+  context_length?: number | null
+  max_completion_tokens?: number | null
+  supported_parameters?: string[]
+}
+export interface ModelEndpointResult {
+  base_url: string
+  models?: EndpointModel[]
+  provider?: string | null
+}
 export interface CanonicalProfilesParams {
   profile?: string | null
   include_sessions?: boolean
@@ -7309,6 +7326,7 @@ export interface CanonicalRpcMethods {
   'inbox.read': { params: InboxReadParams; result: InboxReadResult }
   /** Native-owner only: admit the dispatcher's current claim on a kanban task. */
   'kanban.run': { params: KanbanRunParams; result: KanbanRunResult }
+  'model.endpoint': { params: ModelEndpointParams; result: ModelEndpointResult }
   'profiles.list': { params: CanonicalProfilesParams; result: CanonicalProfilesResult }
   /** Retire a queued admission; a started one is interrupted in the same call. */
   'prompt.cancel': { params: PromptCancelParams; result: AdmissionStatus }
@@ -7388,6 +7406,7 @@ export const CANONICAL_RPC_METHODS = [
   'inbox.list',
   'inbox.read',
   'kanban.run',
+  'model.endpoint',
   'profiles.list',
   'prompt.cancel',
   'prompt.receipt',
