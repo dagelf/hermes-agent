@@ -260,6 +260,7 @@ from typing import Optional
 
 from hermes_cli.main_ignored_config import run_command
 from hermes_cli.main_resume_args import apply_in_dir as _apply_in_dir
+from hermes_cli.main_resume_args import resolve_workspace_key as _resolve_workspace_key
 from hermes_cli.subcommands.cron import build_cron_parser
 from hermes_cli.subcommands.gateway import build_gateway_parser
 from hermes_cli.subcommands.profile import build_profile_parser
@@ -1110,24 +1111,6 @@ def _confirm_startup_expensive_model_override(args) -> None:
     if reply not in {"y", "yes"}:
         sys.stderr.write("Model override cancelled.\n")
         raise SystemExit(1)
-
-
-def _resolve_workspace_key() -> Optional[str]:
-    """The current workspace identity for cwd-scoped resume.
-
-    Git repo root when CWD is inside a repo (so all sessions across its
-    subdirs/worktrees group together), else the CWD itself. Returns None when
-    neither can be determined — callers fall back to the global MRU then.
-    """
-    from hermes_cli._subprocess_compat import bounded_git_probe
-    # The user's own environment: a GIT_DIR/GIT_WORK_TREE pair names the workspace they resume in.
-    top = bounded_git_probe(["git", "rev-parse", "--show-toplevel"], timeout=5, env=os.environ)
-    if top:
-        return os.path.abspath(top)
-    try:
-        return os.getcwd()
-    except Exception:
-        return None
 
 
 @contextlib.contextmanager
