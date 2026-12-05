@@ -81,8 +81,7 @@ def test_chat_subparser_accepts_in_flag():
 
 
 @pytest.mark.parametrize("argv, selector", [
-    (["--resume"], True),
-    (["--resume", "resume"], "resume"),
+    (["--resume", "saved"], "saved"),
     (["--session", "old session"], "old session"),
     (["chat", "--session", "id"], "id"),
 ])
