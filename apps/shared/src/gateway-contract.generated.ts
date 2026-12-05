@@ -5748,6 +5748,7 @@ export interface ModelEndpointParams {
   profile?: string | null
   session_id: string
   base_url: string
+  provider?: string | null
   model?: EndpointModel | null
 }
 export interface EndpointModel {

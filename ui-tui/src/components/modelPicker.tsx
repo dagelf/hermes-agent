@@ -27,6 +27,7 @@ import { chipRowProps, clampOverlayWidth } from './overlayPrimitives.js'
 const VISIBLE = 12
 const MIN_WIDTH = 40
 const MAX_WIDTH = 90
+const REFRESH_ENDPOINT = ''
 
 type Stage = 'provider' | 'key' | 'model' | 'reasoning' | 'disconnect'
 
@@ -111,6 +112,7 @@ export function ModelPicker({
   initialRefresh = false,
   maxWidth,
   onCancel,
+  onEndpoint,
   onSelect,
   sessionId,
   t
@@ -135,6 +137,7 @@ export function ModelPicker({
   const M = T.pickers.model
   const C = T.pickers.common
   const reasoningRows = reasoningPickerRows()
+  const canBrowseEndpoints = Boolean(onEndpoint)
 
   const { stdout } = useStdout()
   // Pin the picker to a stable width so the FloatBox parent (which shrinks-
@@ -173,12 +176,7 @@ export function ModelPicker({
         const next = r.providers ?? []
         setProviders(next)
         setCurrentModel(String(r.model ?? ''))
-        setProviderIdx(
-          Math.max(
-            0,
-            next.findIndex(p => p.is_current)
-          )
-        )
+        setProviderIdx(Math.max(0, next.findIndex(p => p.is_current) + (canBrowseEndpoints ? 1 : 0)))
         setModelIdx(0)
         setStage('provider')
         setErr('')
@@ -188,16 +186,21 @@ export function ModelPicker({
         setErr(rpcErrorMessage(e))
         setLoading(false)
       })
-  }, [gw, initialRefresh, sessionId])
+  }, [canBrowseEndpoints, gw, initialRefresh, sessionId])
 
   const names = useMemo(() => providerDisplayNames(providers), [providers])
 
   // Provider rows carry their display name so fuzzy filtering can match on
   // name + slug while keeping the name/provider pairing intact across ranking.
-  const providerRows = useMemo(
-    () => providers.map((p, i) => ({ provider: p, name: names[i] ?? p.name ?? p.slug })),
-    [providers, names]
-  )
+  const providerRows = useMemo(() => {
+    const rows = providers.map((p, i) => ({ provider: p, name: names[i] ?? p.name ?? p.slug }))
+
+    if (canBrowseEndpoints) {
+      rows.unshift({ name: 'New endpoint', provider: { slug: '', name: 'New endpoint', models: [] } })
+    }
+
+    return rows
+  }, [canBrowseEndpoints, names, providers])
 
   // providerIdx / modelIdx always index into the *displayed* (filtered) lists.
   // With an empty filter the filtered list equals the full list, so navigation
@@ -215,6 +218,7 @@ export function ModelPicker({
   }, [providerRows, filter, stage])
 
   const provider = filteredProviderRows[providerIdx]?.provider
+  const endpointUrl = onEndpoint && provider?.is_user_defined ? provider.api_url : undefined
   const allModels = useMemo(() => provider?.models ?? [], [provider])
 
   const filteredModels = useMemo(() => {
@@ -227,7 +231,8 @@ export function ModelPicker({
     return fuzzyRank(allModels, filter, modelSearchText).map(r => r.item)
   }, [allModels, filter, stage])
 
-  const models = filteredModels
+  const models = endpointUrl && !filter.trim() ? [REFRESH_ENDPOINT, ...filteredModels] : filteredModels
+  const refreshHint = endpointUrl ? ' · Ctrl+R refresh endpoint' : ''
 
   // Keep the active selection within the (possibly filtered) list bounds.
   useEffect(() => {
@@ -483,9 +488,21 @@ export function ModelPicker({
       return
     }
 
+    if (key.ctrl && ch === 'r' && endpointUrl && provider) {
+      onEndpoint?.(endpointUrl, provider.slug)
+
+      return
+    }
+
     if (key.return) {
       if (stage === 'provider') {
         if (!provider) {
+          return
+        }
+
+        if (!provider.slug && onEndpoint) {
+          onEndpoint()
+
           return
         }
 
@@ -525,6 +542,12 @@ export function ModelPicker({
       }
 
       const model = models[modelIdx]
+
+      if (model === REFRESH_ENDPOINT && endpointUrl && provider) {
+        onEndpoint?.(endpointUrl, provider.slug)
+
+        return
+      }
 
       if (provider && model) {
         if (pickerOffersReasoning(provider, model)) {
@@ -569,7 +592,7 @@ export function ModelPicker({
     }
 
     // Disconnect (Ctrl+D): only in provider stage, only for authenticated providers.
-    if (key.ctrl && ch === 'd' && stage === 'provider' && provider?.authenticated !== false) {
+    if (key.ctrl && ch === 'd' && stage === 'provider' && provider?.slug && provider.authenticated !== false) {
       const fullProviderIdx = providerIndexAfterClearingFilter(providerRows, provider)
 
       if (fullProviderIdx >= 0) {
@@ -593,7 +616,7 @@ export function ModelPicker({
     return <Text color={t.color.muted}>{M.loading}</Text>
   }
 
-  if (err) {
+  if (err && !onEndpoint) {
     return (
       <Box flexDirection="column">
         <Text color={t.color.label}>{C.error(err)}</Text>
@@ -602,7 +625,7 @@ export function ModelPicker({
     )
   }
 
-  if (!providers.length) {
+  if (!providerRows.length) {
     return (
       <Box flexDirection="column">
         <Text color={t.color.muted}>{M.noProviders}</Text>
@@ -700,6 +723,10 @@ export function ModelPicker({
   // ── Provider selection stage ─────────────────────────────────────────
   if (stage === 'provider') {
     const rows = filteredProviderRows.map(({ provider: p, name }) => {
+      if (!p.slug) {
+        return `+ ${name}`
+      }
+
       const authMark = p.authenticated === false ? '○' : p.is_current ? '*' : '●'
       const modelCount = p.total_models ?? p.models?.length ?? 0
 
@@ -735,7 +762,7 @@ export function ModelPicker({
           {filter ? `${C.filter(filter)}▎` : M.provider.filterHint}
         </Text>
         <Text color={t.color.label} wrap="truncate-end">
-          {provider?.warning ? M.provider.warning(provider.warning) : ' '}
+          {err ? C.error(err) : provider?.warning ? M.provider.warning(provider.warning) : ' '}
         </Text>
         <Text color={t.color.muted} wrap="truncate-end">
           {offset > 0 ? C.moreAbove(offset) : ' '}
@@ -777,7 +804,7 @@ export function ModelPicker({
         <Text color={t.color.muted} wrap="truncate-end">
           {persistLine}
         </Text>
-        <OverlayHint t={t}>{M.provider.hint}</OverlayHint>
+        <OverlayHint t={t}>{M.provider.hint + refreshHint}</OverlayHint>
       </Box>
     )
   }
@@ -852,6 +879,14 @@ export function ModelPicker({
         const row = items[i]
         const idx = offset + i
 
+        if (row === REFRESH_ENDPOINT) {
+          return (
+            <Text {...chipRowProps(t, modelIdx === idx)} key="refresh-endpoint" wrap="truncate-end">
+              {modelIdx === idx ? '▸ ' : '  '}Refresh endpoint
+            </Text>
+          )
+        }
+
         if (!row) {
           return (!allModels.length || noModelMatches) && i === 0 ? (
             <Text color={t.color.muted} key="empty" wrap="truncate-end">
@@ -903,7 +938,7 @@ export function ModelPicker({
       <Text color={t.color.muted} wrap="truncate-end">
         {persistLine}
       </Text>
-      <OverlayHint t={t}>{models.length ? M.modelStage.hint : M.modelStage.emptyHint}</OverlayHint>
+      <OverlayHint t={t}>{(models.length ? M.modelStage.hint : M.modelStage.emptyHint) + refreshHint}</OverlayHint>
     </Box>
   )
 }
@@ -914,6 +949,7 @@ interface ModelPickerProps {
   initialRefresh?: boolean
   maxWidth?: number
   onCancel: () => void
+  onEndpoint?: (baseUrl?: string, provider?: string) => void
   onSelect: (value: string) => void
   sessionId: string | null
   t: Theme

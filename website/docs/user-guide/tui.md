@@ -297,7 +297,9 @@ See [Sessions](sessions.md) for lifecycle, search, compression, and export.
 
 ## Browse models from an endpoint
 
-Run `/model --endpoint http://localhost:8000/v1` to browse an OpenAI-compatible server's model catalog. You can also use `--base-url`. Type to filter the catalog and press Enter to save the selected model under a custom provider and switch this session to it. The picker shows context length, maximum output tokens, and supported parameters when the server advertises them. This flow uses endpoints whose model catalog is accessible without a key.
+Open `/model` and choose **New endpoint** to enter an OpenAI-compatible base URL. For an existing endpoint, choose **Refresh endpoint** in its model list or press Ctrl+R with the endpoint highlighted. Refresh reads the live `/models` catalog using the endpoint's configured credentials. Type to filter the catalog, then press Enter to save the selected model and use it for future turns in this thread.
+
+You can also open the catalog directly with `/model --endpoint http://localhost:8000/v1` or `--base-url`. New URLs need a catalog that can be read without a key. The picker shows context length, maximum output tokens, and supported parameters when the endpoint advertises them.
 
 ## How the TUI talks to its gateway
 
