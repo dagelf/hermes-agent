@@ -185,7 +185,7 @@ export const sessionCommands: SlashCommand[] = [
           return ctx.transcript.sys('Endpoint setup needs an active session on the local gateway.')
         }
 
-        return patchOverlayState({ modelPicker: { endpoint: url } })
+        return patchOverlayState({ modelPicker: { endpoint: { baseUrl: url } } })
       }
 
       // `/model --runtime [auto|codex_app_server]`: the backend's /model handler runs it.

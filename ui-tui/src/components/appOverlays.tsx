@@ -348,12 +348,13 @@ export function FloatingOverlays({
         <FloatBox color={theme.color.border}>
           {options.endpoint && sid ? (
             <EndpointModelPicker
-              baseUrl={options.endpoint}
+              baseUrl={options.endpoint.baseUrl}
               gw={gw}
-              key={`${sid}:${options.endpoint}`}
+              key={`${sid}:${options.endpoint.provider ?? ''}:${options.endpoint.baseUrl ?? ''}`}
               maxWidth={width}
-              onCancel={close}
+              onCancel={options.endpoint.fromPicker ? () => patchOverlayState({ modelPicker: true }) : close}
               onSelect={onModelSelect}
+              provider={options.endpoint.provider}
               sessionId={sid}
               t={theme}
             />
@@ -363,6 +364,12 @@ export function FloatingOverlays({
               initialRefresh={options.refresh === true}
               maxWidth={width}
               onCancel={close}
+              onEndpoint={
+                sid && gw.isCanonical
+                  ? (baseUrl, provider) =>
+                      patchOverlayState({ modelPicker: { endpoint: { baseUrl, provider, fromPicker: true } } })
+                  : undefined
+              }
               onSelect={onModelSelect}
               sessionId={sid}
               t={theme}

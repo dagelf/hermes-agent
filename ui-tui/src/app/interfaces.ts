@@ -292,7 +292,7 @@ export interface OverlayState {
   /** Modal widget app — owns input, blocks the composer. */
   widget: ActiveWidget | null
   journey: boolean
-  modelPicker: boolean | { refresh?: boolean; endpoint?: string }
+  modelPicker: boolean | { refresh?: boolean; endpoint?: { baseUrl?: string; provider?: string; fromPicker?: boolean } }
   pager: null | PagerState
   petPicker: boolean
   pluginsHub: boolean
