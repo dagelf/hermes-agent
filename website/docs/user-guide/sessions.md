@@ -194,6 +194,12 @@ hermes --resume latest
 hermes chat --resume 20250305_091523_a1b2c3d4
 ```
 
+`hermes --resume` opens the saved-session picker for the current workspace. `hermes --session ID` is an alias for resuming a specific session.
+
+Use `hermes chat --last` to load the most recent session strictly in the current workspace, or `hermes chat --last --all` to consider all workspaces in the active profile. `hermes chat --resume --all` opens the picker across workspaces. The chat options `--cd DIR` and `-C DIR` are aliases for `--in DIR`.
+
+The separate `hermes resume` command lifts the emergency stop set by `hermes pause`.
+
 Session IDs are shown when you exit a CLI session, and can be found with `hermes sessions list`.
 
 :::note
