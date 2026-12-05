@@ -133,18 +133,28 @@ def test_modern_composer_puts_activity_and_preview_above_the_rule(monkeypatch, p
     assert lines[divider_row + 1].startswith("❯ prompt")
 
 
-def test_inline_preview_scrolls_with_keys_and_leaves_the_wheel_to_the_terminal(monkeypatch):
+@pytest.mark.parametrize("custom_keys", [False, True])
+def test_inline_preview_resizes_and_scrolls_with_configured_keys(monkeypatch, tmp_path, custom_keys):
     from prompt_toolkit.application import create_app_session
     from prompt_toolkit.buffer import Buffer
     from prompt_toolkit.layout import BufferControl
 
     from cli import HermesCLI
+    from hermes_cli.cli_config_load import load_cli_config
     from hermes_cli import cli_modern_layout as layout
 
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    monkeypatch.setattr("cli._hermes_home", tmp_path)
+    shortcuts = ("  cli_stream_preview_keys: {toggle: f6, full_height: alt+z, scroll_up: ctrl+up, scroll_down: ctrl+down}\n"
+                 if custom_keys else "")
+    (tmp_path / "config.yaml").write_text("display:\n  cli_stream_preview_lines: 2\n" + shortcuts)
+    monkeypatch.setattr("cli.CLI_CONFIG", load_cli_config())
+    monkeypatch.setattr("cli._configure_output_history", lambda **_: None)
+    monkeypatch.setattr(layout, "_ACTIVE", True)
     cli = HermesCLI.__new__(HermesCLI)
-    cli._modern_layout = cli._agent_running = True
+    cli._init_display_options(verbose=False, compact=False)
+    cli._agent_running = True
     cli._vim_mode = False
-    cli._cli_stream_preview_lines = 2
     cli._cli_stream_preview = "thought one\nthought two\nthought three\nthought four"
     cli._spinner_text = "Waiting for the provider"
     monkeypatch.setattr(cli, "_get_status_bar_session_title", lambda: "")
@@ -157,6 +167,8 @@ def test_inline_preview_scrolls_with_keys_and_leaves_the_wheel_to_the_terminal(m
     top, bottom = layout.modern_input_rules(cli, kb)
     composer = Window(BufferControl(buffer=Buffer()), height=1)
     prompt_layout = Layout(HSplit([top, composer, bottom]), focused_element=composer)
+    toggle, full, up, down = ("\x1b[17~", "\x1bz", "\x1b[1;5A", "\x1b[1;5B") if custom_keys else (
+        "\t", "\x1bf", "\x1b[1;3A", "\x1b[1;3B")
 
     async def run():
         with create_pipe_input() as pipe, create_app_session(input=pipe):
@@ -179,11 +191,11 @@ def test_inline_preview_scrolls_with_keys_and_leaves_the_wheel_to_the_terminal(m
             task = asyncio.create_task(app.run_async())
             try:
                 await wait_for_frame(lambda _: True)
-                pipe.send_text("\t")
+                pipe.send_text(toggle)
                 rows = await wait_for_frame(lambda rows: "thought four" in rows)
                 assert "\x1b[6n" not in tty.text
                 thought_row = rows.index("thought four")
-                pipe.send_text("\x1b[1;3A")  # Alt+Up
+                pipe.send_text(up)
                 scrolled = await wait_for_frame(lambda rows: "thought two" in rows)
                 assert scrolled[thought_row - 1:thought_row + 1] == ["thought two", "thought three"]
                 assert scrolled[thought_row + 1] == "─" * 80
@@ -192,10 +204,27 @@ def test_inline_preview_scrolls_with_keys_and_leaves_the_wheel_to_the_terminal(m
                 app.invalidate()
                 redrawn = await wait_for_frame(lambda _: True)
                 assert redrawn[thought_row - 1:thought_row + 2] == scrolled[thought_row - 1:thought_row + 2]
-                pipe.send_text("\x1b[1;3B\x1b[1;3B")  # Alt+Down twice
+                pipe.send_text(down * 2)
                 await wait_for_frame(lambda rows: "thought five" in rows)
-                pipe.send_text("\t")
-                await wait_for_frame(lambda rows: "thought five" not in rows)
+
+                cli._cli_stream_preview += "".join(f"\nthought {n}" for n in range(6, 29))
+                pipe.send_text(full)
+                expanded = await wait_for_frame(lambda rows: "thought 28" in rows)
+                assert len(expanded) == 24
+                assert expanded[1:21] == [f"thought {n}" for n in range(9, 29)]
+                assert expanded[21] == "─" * 80
+                assert "\x1b[?1049h" in tty.text
+                pipe.send_text(up)
+                await wait_for_frame(lambda rows: "thought 8" in rows and "thought 28" not in rows)
+                pipe.send_text(down)
+                await wait_for_frame(lambda rows: "thought 28" in rows)
+
+                pipe.send_text(full)
+                compact = await wait_for_frame(lambda rows: len(rows) < 24)
+                assert compact[1:3] == ["thought 27", "thought 28"]
+                assert "\x1b[?1049l" in tty.text
+                pipe.send_text(toggle)
+                await wait_for_frame(lambda rows: "thought 28" not in rows)
                 assert "\x1b[?1000h" not in tty.text
                 assert "\x1b[?1006h" not in tty.text
             finally:

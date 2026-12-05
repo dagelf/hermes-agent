@@ -57,8 +57,8 @@ class CLIStreamMixin:
         if not (lines and self._modern_layout and getattr(self, "_interactive_turn", False)):
             return
         tail = getattr(self, "_cli_stream_preview", "")
-        # Bound even an unfinished line of stream output while retaining enough text for reflow.
-        self._cli_stream_preview = (tail + text)[-512 * lines:]
+        # Retain enough history to fill a viewport, including unfinished reasoning lines.
+        self._cli_stream_preview = (tail + text)[-max(16_384, 512 * lines):]
         if getattr(self, "_cli_stream_preview_open", False):
             self._invalidate(min_interval=0.05)
 

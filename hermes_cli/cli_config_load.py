@@ -208,6 +208,7 @@ def _cli_config_defaults():
             "show_reasoning": True, "reasoning_full": False, "streaming": True, "busy_input_mode": "interrupt",
             "cli_layout": "modern",
             "cli_stream_preview_lines": shared["display"]["cli_stream_preview_lines"],
+            "cli_stream_preview_keys": shared["display"]["cli_stream_preview_keys"],
             "persistent_output": True, "persistent_output_max_lines": 200,
             # Also clear scrollback on redraw/resize recovery; off because users prefer history.
             "cli_rebuild_scrollback_on_redraw": False,
