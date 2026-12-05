@@ -9,13 +9,15 @@ import type { Theme } from '../theme.js'
 
 import { modelPickerCommand } from './modelPicker.js'
 import { OverlayHint, windowItems } from './overlayControls.js'
+import { TextInput } from './textInput.js'
 
 interface EndpointModelPickerProps {
-  baseUrl: string
+  baseUrl?: string
   gw: GatewayClient
   maxWidth: number
   onCancel: () => void
   onSelect: (value: string) => void
+  provider?: string
   sessionId: string
   t: Theme
 }
@@ -36,23 +38,36 @@ export function EndpointModelPicker({
   maxWidth,
   onCancel,
   onSelect,
+  provider,
   sessionId,
   t
 }: EndpointModelPickerProps) {
   const [catalog, setCatalog] = useState<ModelEndpointResult | null>(null)
+  const [url, setUrl] = useState(baseUrl ?? '')
+  const [urlInput, setUrlInput] = useState('')
+  const [refresh, setRefresh] = useState(0)
   const [error, setError] = useState('')
   const [filter, setFilter] = useState('')
   const [cursor, setCursor] = useState(0)
   const saving = useRef(false)
   const mounted = useRef(false)
   const { stdout } = useStdout()
+  const width = Math.min(90, maxWidth)
 
   useEffect(() => {
+    if (!url) {
+      return
+    }
+
     mounted.current = true
     let current = true
     setCatalog(null)
     setError('')
-    gw.request<ModelEndpointResult>('model.endpoint', { base_url: baseUrl, session_id: sessionId }).then(
+    gw.request<ModelEndpointResult>('model.endpoint', {
+      base_url: url,
+      ...(provider ? { provider } : {}),
+      session_id: sessionId
+    }).then(
       result => {
         if (current) {
           setCatalog(result)
@@ -69,11 +84,12 @@ export function EndpointModelPicker({
       current = false
       mounted.current = false
     }
-  }, [baseUrl, gw, sessionId])
+  }, [gw, provider, refresh, sessionId, url])
 
   const models = catalog?.models ?? []
   const matches = filter ? fuzzyRank(models, filter, model => model.id).map(row => row.item) : models
   const { items, offset } = windowItems(matches, cursor, Math.max(1, Math.min(12, (stdout?.rows ?? 24) - 9)))
+  const hint = 'Ctrl+R refresh · Esc back'
 
   function save(model: EndpointModel) {
     if (!catalog || saving.current) {
@@ -82,7 +98,12 @@ export function EndpointModelPicker({
 
     saving.current = true
     setError('')
-    gw.request<ModelEndpointResult>('model.endpoint', { base_url: catalog.base_url, model, session_id: sessionId })
+    gw.request<ModelEndpointResult>('model.endpoint', {
+      base_url: catalog.base_url,
+      model,
+      ...(provider ? { provider } : {}),
+      session_id: sessionId
+    })
       .then(result => {
         if (mounted.current && result?.provider) {
           onSelect(modelPickerCommand(model.id, result.provider, false))
@@ -100,7 +121,24 @@ export function EndpointModelPicker({
 
   useInput((ch, key) => {
     if (key.escape) {
+      if (!baseUrl && url && !saving.current) {
+        setUrl('')
+
+        return
+      }
+
       return onCancel()
+    }
+
+    if (!url || saving.current) {
+      return
+    }
+
+    if (key.ctrl && ch === 'r') {
+      setCursor(0)
+      setRefresh(value => value + 1)
+
+      return
     }
 
     if (key.upArrow) {
@@ -124,17 +162,31 @@ export function EndpointModelPicker({
     }
   })
 
+  if (!url) {
+    return (
+      <Box flexDirection="column" width={width}>
+        <Text bold>New endpoint</Text>
+        <TextInput
+          columns={width}
+          onChange={setUrlInput}
+          onSubmit={value => setUrl(value.trim())}
+          placeholder="http://localhost:8000/v1"
+          value={urlInput}
+        />
+        <OverlayHint t={t}>Enter browse models · Esc back</OverlayHint>
+      </Box>
+    )
+  }
+
   return (
-    <Box flexDirection="column" width={Math.min(90, maxWidth)}>
+    <Box flexDirection="column" width={width}>
       <Text bold wrap="truncate-end">
-        {catalog?.base_url ?? baseUrl}
+        {catalog?.base_url ?? url}
       </Text>
       {error && <Text color={t.color.error}>{error}</Text>}
       {!catalog && !error && <Text>Loading endpoint models…</Text>}
       {catalog && !models.length && <Text>The endpoint returned no models.</Text>}
-      {models.length > 0 && (
-        <OverlayHint t={t}>{filter || 'Type to filter · ↑↓ select · Enter save and switch · Esc close'}</OverlayHint>
-      )}
+      {filter && <OverlayHint t={t}>{filter}</OverlayHint>}
       {models.length > 0 && !matches.length && <Text>No matching models.</Text>}
       {items.map((model, i) => (
         <Text bold={offset + i === cursor} key={model.id} wrap="truncate-end">
@@ -143,6 +195,9 @@ export function EndpointModelPicker({
         </Text>
       ))}
       {matches[cursor] && <OverlayHint t={t}>{advertisedLimits(matches[cursor])}</OverlayHint>}
+      <OverlayHint t={t}>
+        {models.length ? `Type to filter · ↑↓ select · Enter save and use here · ${hint}` : hint}
+      </OverlayHint>
     </Box>
   )
 }

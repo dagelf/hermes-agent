@@ -25826,6 +25826,20 @@
             "title": "Base Url",
             "type": "string"
           },
+          "provider": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Provider"
+          },
           "model": {
             "anyOf": [
               {
