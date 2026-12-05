@@ -5,6 +5,20 @@ import os
 import sys
 
 
+def resolve_workspace_key() -> str | None:
+    """Use the Git root or current directory for workspace-scoped resume."""
+    from hermes_cli._subprocess_compat import bounded_git_probe
+
+    # GIT_DIR/GIT_WORK_TREE may explicitly select the user's workspace.
+    top = bounded_git_probe(["git", "rev-parse", "--show-toplevel"], timeout=5, env=os.environ)
+    if top:
+        return os.path.abspath(top)
+    try:
+        return os.getcwd()
+    except OSError:
+        return None
+
+
 def select_compatible_resume(args) -> None:
     """Resolve --last to an ordinary session ID."""
     from agent.session_source import CLI_FAMILY_SOURCES
