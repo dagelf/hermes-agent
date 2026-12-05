@@ -22,9 +22,9 @@ PRE_ARGPARSE_INHERITED_FLAGS: list[tuple[str, bool]] = [("--profile", True), ("-
 # snapshot lacks AND derivation regresses.
 _VALUE_FLAGS_FALLBACK: frozenset[str] = frozenset({
     "-z", "--oneshot", "-m", "--model", "--provider", "--reasoning", "-t", "--toolsets",
-    "--session", "-s", "--skills", "--usage-file", "--in", "--cpu-profile",
+    "-r", "--resume", "--session", "-s", "--skills", "--usage-file", "--in", "--cpu-profile",
 })
-_OPTIONAL_VALUE_FLAGS_FALLBACK: frozenset[str] = frozenset({"-c", "--continue", "-r", "--resume"})
+_OPTIONAL_VALUE_FLAGS_FALLBACK: frozenset[str] = frozenset({"-c", "--continue"})
 
 
 def _cfg_path() -> str:
@@ -178,9 +178,9 @@ def _add_top_level_flags(parser: argparse.ArgumentParser) -> None:
         "(or per-model under agent.reasoning_overrides)."))
     add("-t", "--toolsets", default=None,
         help="Comma-separated toolsets to enable for this invocation. Applies to -z/--oneshot and --tui.")
-    add("--resume", "-r", metavar="SESSION", nargs="?", const=True, default=None, help=(
+    add("--resume", "-r", metavar="SESSION", default=None, help=(
         "Resume a previous session by ID or title, or pass 'latest' for "
-        "the most recent session. Omit SESSION to open the picker."))
+        "the most recent session (workspace-scoped, like -c with no name)"))
     add("--session", dest="resume", metavar="SESSION", default=argparse.SUPPRESS,
         help="Resume a previous session by ID or title (alias for --resume SESSION).")
     add("--no-restore-cwd", action="store_true", default=False,
@@ -279,11 +279,12 @@ def _build_chat_parser(subparsers) -> argparse.ArgumentParser:
     add("--format", choices=["text", "stream-json"], default="text", dest="output_format", help=(
         "Output format for single-query mode (-q). 'text' prints the final response as plain text (default). "
         "'stream-json' emits newline-delimited JSON events (JSONL), implies --quiet, and cannot be combined with --tui."))
-    add("--resume", "-r", metavar="SESSION", nargs="?", const=True, default=SUPPRESS, help=(
-        "Resume a session by ID or title, pass 'latest', or omit SESSION to open the picker."))
+    add("--resume", "-r", metavar="SESSION_ID", default=SUPPRESS, help=(
+        "Resume a previous session by ID (shown on exit), or 'latest' "
+        "for the most recent session"))
     add("--session", dest="resume", metavar="SESSION", default=SUPPRESS, help="Alias for --resume SESSION.")
     add("--last", dest="resume_last", action="store_true", help="Resume the workspace's latest session.")
-    add("--all", dest="resume_all", action="store_true", help="Include all workspaces with --last or the resume picker.")
+    add("--all", dest="resume_all", action="store_true", help="Include all workspaces with --last.")
     add("--no-restore-cwd", action="store_true", default=SUPPRESS,
         help="Don't cd into a resumed session's recorded working directory.")
     add("--in", "--cd", "-C", dest="in_dir", metavar="DIR", default=SUPPRESS, help=(

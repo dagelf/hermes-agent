@@ -1468,8 +1468,7 @@ _CHAT_PASSTHROUGH = (
 def cmd_chat(args):
     """Run interactive chat CLI."""
     from hermes_cli.stream_json import stream_json_requested
-    if (getattr(args, "resume", None) is True or getattr(args, "resume_last", False)
-            or getattr(args, "resume_all", False)):
+    if getattr(args, "resume_last", False) or getattr(args, "resume_all", False):
         from hermes_cli.main_resume_args import select_compatible_resume
         select_compatible_resume(args)
     # stream-json and the --safe-mode / --ignore-user-config bypass keep the transport client; the
@@ -2225,7 +2224,7 @@ def _coalesce_session_name_args(argv: list) -> list:
         "desktop", "gui", "claw", "plugins", "security", "acp", "webhook", "peer",
         "memory", "dump", "debug", "backup", "import", "completion", "logs", "usage",
     }
-    _SESSION_FLAGS = {"-c", "--continue", "-r", "--resume"}
+    _SESSION_FLAGS = {"-c", "--continue", "-r", "--resume", "--session"}
     if _SESSION_FLAGS.intersection(argv):  # the active memory provider registers ``hermes <name>``
         from plugins.memory import active_memory_provider_commands
         _SUBCOMMANDS |= active_memory_provider_commands()
@@ -2237,11 +2236,6 @@ def _coalesce_session_name_args(argv: list) -> list:
         if token in _SESSION_FLAGS:
             result.append(token)
             i += 1
-            # Optional --resume still accepts a title that is also a command.
-            if token in {"-r", "--resume"} and i < len(argv) and (argv[i] in _SUBCOMMANDS or argv[i] == "resume"):
-                result[-1] = f"{token}={argv[i]}"
-                i += 1
-                continue
             parts: list = []
             while (
                 i < len(argv)
@@ -2779,8 +2773,6 @@ def _run_oneshot_from_args(args) -> None:
 
     Bypasses cli.py entirely; the transport launcher never returns.
     """
-    if getattr(args, "resume", None) is True or getattr(args, "resume_last", False) or getattr(args, "resume_all", False):
-        raise SystemExit("With -z, pass --resume ID or --resume latest.")
     from hermes_cli.gateway_chat_startup import launch_gateway_chat
     sys.exit(launch_gateway_chat(args))
 
