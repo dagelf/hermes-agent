@@ -20,7 +20,12 @@ function mount(element: ReactElement) {
   stdout.on('data', (chunk: Buffer) => {
     output += chunk.toString()
   })
-  const instance = renderSync(element, { patchConsole: false, stderr: new PassThrough(), stdin, stdout })
+  const instance = renderSync(element, {
+    patchConsole: false,
+    stderr: new PassThrough() as unknown as NodeJS.WriteStream,
+    stdin: stdin as unknown as NodeJS.ReadStream,
+    stdout: stdout as unknown as NodeJS.WriteStream
+  })
 
   return {
     instance,
