@@ -80,6 +80,52 @@ def test_chat_subparser_accepts_in_flag():
     assert args.resume == "latest"
 
 
+@pytest.mark.parametrize("argv, selector", [
+    (["--resume"], True),
+    (["--resume", "resume"], "resume"),
+    (["--session", "old session"], "old session"),
+    (["chat", "--session", "id"], "id"),
+])
+def test_resume_aliases_preserve_the_emergency_stop_command(argv, selector):
+    from hermes_cli._parser import build_top_level_parser
+    from hermes_cli.main import _parse_cli_args
+    from hermes_cli.subcommands.pause import build_pause_parser, cmd_resume
+
+    parser, subparsers, _ = build_top_level_parser()
+    build_pause_parser(subparsers)
+    assert _parse_cli_args(parser, subparsers, argv).resume == selector
+    assert _parse_cli_args(parser, subparsers, ["resume"]).func is cmd_resume
+
+
+@pytest.mark.parametrize("across_workspaces", [False, True])
+def test_chat_last_selects_the_expected_workspace(monkeypatch, tmp_path, across_workspaces):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from hermes_cli import main
+    from hermes_cli._parser import build_top_level_parser
+    from hermes_cli.main_resume_args import select_compatible_resume
+
+    monkeypatch.chdir(tmp_path)
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    parser, _, _ = build_top_level_parser()
+    argv = ["chat", "--last", "-C", "repo"] + (["--all"] if across_workspaces else [])
+    args = parser.parse_args(argv)
+    monkeypatch.setattr(main, "_resolve_workspace_key", lambda: "repo")
+
+    def search(**kwargs):
+        assert kwargs["workspace_key"] == (None if across_workspaces else "repo")
+        assert kwargs["limit"] == 1
+        return [{"id": "saved"}]
+
+    monkeypatch.setattr(main, "_session_db", lambda: nullcontext(SimpleNamespace(search_sessions=search)))
+    select_compatible_resume(args)
+    assert args.resume == "saved"
+    assert args.in_dir == str(workspace)
+    assert args.no_restore_cwd
+
+
 def test_top_level_in_value_not_mistaken_for_subcommand(monkeypatch):
     # `hermes --in chat` — "chat" is the flag's value, not the subcommand.
     import sys
