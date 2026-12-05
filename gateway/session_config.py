@@ -9,8 +9,10 @@ from persistence.core.errors import AuthorityRefusal
 
 
 def handlers(connection):
+    from gateway.session_model_endpoint import model_endpoint
     return {'config.get': partial(config_get, connection),
-            'model.options': partial(model_options, connection)}
+            'model.options': partial(model_options, connection),
+            'model.endpoint': partial(model_endpoint, connection)}
 
 
 def _authorize(connection, ref, params):

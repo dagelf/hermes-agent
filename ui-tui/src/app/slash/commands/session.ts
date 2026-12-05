@@ -160,7 +160,7 @@ export const sessionCommands: SlashCommand[] = [
   },
 
   {
-    help: 'change or show model',
+    help: 'change model or browse models with --endpoint <url>',
     name: 'model',
     run: (arg, ctx, cmd) => {
       // No busy guard here (unlike session switching). A model change is a
@@ -170,6 +170,22 @@ export const sessionCommands: SlashCommand[] = [
       // interrupting the stream or waiting on the swap.
       if (!arg.trim()) {
         return patchOverlayState({ modelPicker: true })
+      }
+
+      const endpoint = arg.trim().match(/^--(?:endpoint|base-url)(?:[ =](.*))?$/)
+
+      if (endpoint) {
+        const url = endpoint[1]?.trim()
+
+        if (!url) {
+          return ctx.transcript.sys('Usage /model --endpoint <base-url>')
+        }
+
+        if (!ctx.sid || !ctx.gateway.gw.isCanonical) {
+          return ctx.transcript.sys('Endpoint setup needs an active session on the local gateway.')
+        }
+
+        return patchOverlayState({ modelPicker: { endpoint: url } })
       }
 
       // `/model --runtime [auto|codex_app_server]`: the backend's /model handler runs it.

@@ -13,6 +13,7 @@ import { FloatBox } from './appChrome.js'
 import { BillingOverlay } from './billingOverlay.js'
 import { ConnectionSetupOverlay } from './connectionSetupOverlay.js'
 import { ConnectorsOverlay } from './connectorsOverlay.js'
+import { EndpointModelPicker } from './endpointModelPicker.js'
 import { SecretPrompt, SudoPrompt, VaultCodePrompt, VaultSaveLoginPrompt, VaultUnlockPrompt } from './maskedPrompt.js'
 import { ModelPicker } from './modelPicker.js'
 import { OverlayHint } from './overlayControls.js'
@@ -338,21 +339,35 @@ export function FloatingOverlays({
   }
 
   if (overlay.modelPicker) {
-    const initialRefresh = typeof overlay.modelPicker === 'object' && overlay.modelPicker.refresh === true
+    const options = typeof overlay.modelPicker === 'object' ? overlay.modelPicker : {}
+    const close = () => patchOverlayState({ modelPicker: false })
 
     widgets.push({
       id: 'model-picker',
       render: width => (
         <FloatBox color={theme.color.border}>
-          <ModelPicker
-            gw={gw}
-            initialRefresh={initialRefresh}
-            maxWidth={width}
-            onCancel={() => patchOverlayState({ modelPicker: false })}
-            onSelect={onModelSelect}
-            sessionId={sid}
-            t={theme}
-          />
+          {options.endpoint && sid ? (
+            <EndpointModelPicker
+              baseUrl={options.endpoint}
+              gw={gw}
+              key={`${sid}:${options.endpoint}`}
+              maxWidth={width}
+              onCancel={close}
+              onSelect={onModelSelect}
+              sessionId={sid}
+              t={theme}
+            />
+          ) : (
+            <ModelPicker
+              gw={gw}
+              initialRefresh={options.refresh === true}
+              maxWidth={width}
+              onCancel={close}
+              onSelect={onModelSelect}
+              sessionId={sid}
+              t={theme}
+            />
+          )}
         </FloatBox>
       )
     })
