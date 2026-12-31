@@ -45,21 +45,27 @@ from utils.path_safety import validate_within_dir
 
 logger = logging.getLogger(__name__)
 
-# Per-session discovery cache: {cache_key: (signature, timestamp, skills_list)}. Signature =
-# every catalog directory's mtime and child-dir names, walked like the catalog itself (an install
-# under an existing category such as ``mlops/training/`` moves only that dir's mtime) + the disabled
-# set (config-only change, no mtime) + platform; the TTL bounds staleness from in-place SKILL.md
-# edits, which no directory signature can see.
-_SKILLS_CACHE: dict = per_home({})
+# Parsed catalog cache per profile and ordered search roots: {key: (signature, timestamp, records)}. Signature =
+# the catalog's directory and file metadata plus platform. Visibility and disabled state
+# are evaluated live.
+_SKILLS_CACHE_LOCK = threading.Lock()
+_SKILLS_CACHE: dict = per_home({}, _SKILLS_CACHE_LOCK)
+_SKILLS_ROOT_CACHE: dict = per_home({}, _SKILLS_CACHE_LOCK)
+_SKILLS_CACHE_GENERATION = 0
 _SKILLS_CACHE_TTL_SECONDS = 30.0
+_SKILLS_CACHE_MAX_ENTRIES = 256
+_SKILLS_ROOT_CACHE_MAX_ENTRIES = 64
 # Deepest directory the signature descends to below a root (a skill sits at <cat>/<sub>/<skill>/).
 _SIGNATURE_MAX_DEPTH = 6
 
 
 def clear_skills_cache() -> None:
     """Drop the scanned catalog so the next listing re-scans (explicit reloads must not wait out the TTL)."""
-    global _PARSE_MEMO_GEN
-    _SKILLS_CACHE.clear()
+    global _PARSE_MEMO_GEN, _SKILLS_CACHE_GENERATION
+    with _SKILLS_CACHE_LOCK:
+        _SKILLS_CACHE.clear()
+        _SKILLS_ROOT_CACHE.clear()
+        _SKILLS_CACHE_GENERATION += 1
     with _PARSE_MEMO_LOCK:  # a parse already in flight must not republish after this purge
         _PARSE_MEMO_GEN += 1
         _PARSE_MEMO.clear()
@@ -514,91 +520,134 @@ def skill_search_dirs() -> tuple[list[tuple[int, Path]], Path]:
     return roots, active_skills_dir
 
 
+def _read_catalog(roots, root_signatures, now, generation):
+    category_roots = _category_search_dirs()
+    scanned = []
+    for index, (tier, scan_dir) in enumerate(roots):
+        if len(roots) > 1 and tier != skill_utils.TIER_PROJECT:
+            rows = _cached_root_rows(tier, scan_dir, root_signatures[index], now, generation)
+        else:
+            rows = _scan_root(tier, scan_dir)
+        for skill_md, frontmatter, name, description in rows:
+            scanned.append({
+                "name": name, "description": description,
+                "category": _get_category_from_path(skill_md, roots=category_roots), "tier": tier, "root": scan_dir,
+                "path": skill_md, "_frontmatter": frontmatter})
+    live, revoked = skill_revocation.split_revoked(scanned, _skills_dir().parent)
+    return skill_utils.resolve_skill_catalog(live), revoked
+
+
+def _cached_root_rows(tier, scan_dir, signature, now, generation):
+    key = (str(get_hermes_home()), tier, str(scan_dir), _parsers_in_effect())
+    with _SKILLS_CACHE_LOCK:
+        cached = _SKILLS_ROOT_CACHE.pop(key, None)
+        if cached is not None and cached[0] == signature and now - cached[1] < _SKILLS_CACHE_TTL_SECONDS:
+            _SKILLS_ROOT_CACHE[key] = cached
+            return cached[2]
+    rows = _scan_root(tier, scan_dir)
+    with _SKILLS_CACHE_LOCK:
+        if generation == _SKILLS_CACHE_GENERATION:
+            _SKILLS_ROOT_CACHE[key] = (signature, now, rows)
+            while len(_SKILLS_ROOT_CACHE) > _SKILLS_ROOT_CACHE_MAX_ENTRIES:
+                _SKILLS_ROOT_CACHE.pop(next(iter(_SKILLS_ROOT_CACHE)))
+    return rows
+
+
+def _scan_root(tier, scan_dir):
+    files = (skill_utils.iter_project_skill_files(scan_dir) if tier == skill_utils.TIER_PROJECT
+             else skill_utils.iter_skill_index_files(scan_dir, "SKILL.md"))
+    rows = []
+    for skill_md in files:
+        if any(part in _EXCLUDED_SKILL_DIRS for part in skill_md.parts):
+            continue
+        try:
+            frontmatter, description = _memo_parse(
+                "row", skill_md, _read_skill_text(skill_md)[:4000], _catalog_row_fields)
+            rows.append((skill_md, frontmatter,
+                         frontmatter.get("name", skill_md.parent.name)[:MAX_NAME_LENGTH],
+                         _truncate_description(description)))
+        except (UnicodeDecodeError, PermissionError) as exc:
+            logger.debug("Failed to read skill file %s: %s", skill_md, exc)
+        except Exception as exc:
+            logger.debug("Skipping skill at %s: failed to parse: %s", skill_md, exc, exc_info=True)
+    return rows
+
+
+def _eligible_rows(records, environment):
+    selected = []
+    for record in records:
+        frontmatter = record["_frontmatter"]
+        try:
+            visible = (skill_matches_platform(frontmatter)
+                       and skill_matches_environment(frontmatter, environment)
+                       and skill_matches_apps(frontmatter))
+        except Exception as exc:
+            logger.debug("Skipping skill at %s: visibility check failed: %s", record["path"], exc, exc_info=True)
+            continue
+        row = {key: value for key, value in record.items() if key != "_frontmatter"}
+        if not isinstance(row["description"], str):
+            row["description"] = copy.deepcopy(row["description"])
+        if "shadowed_by" in row:
+            row["shadowed_by"] = list(row["shadowed_by"])
+        row["visible"] = visible
+        selected.append(row)
+    return selected
+
+
+def _select_catalog(records, disabled, include_hidden, *, skip_disabled, include_hidden_revoked):
+    live, revoked = records
+    environment = {}
+    selected = _eligible_rows(live, environment)
+    if len(selected) != len(live):
+        # An invalid entry must not make a valid same-name entry ambiguous.
+        selected = skill_utils.resolve_skill_catalog(selected)
+    skills = [{**row, "revoked": ""} for row in selected
+              if (row.pop("visible") or include_hidden) and not skill_utils.is_disabled_entry(row, disabled)]
+    if skip_disabled:
+        notices = {record["path"]: notice for record, notice in revoked}
+        rows = _eligible_rows([record for record, _notice in revoked], environment)
+        skills[:0] = [
+            {**row, "status": "revoked", "load_name": row["name"], "revoked": notices[row["path"]],
+             "relative_path": row["path"].parent.relative_to(row["root"]).as_posix()}
+            for row in rows if row.pop("visible") or include_hidden or include_hidden_revoked
+        ]
+    return skills
+
+
 def _skill_catalog(
     *, skip_disabled: bool = False, include_hidden: bool = False, include_hidden_revoked: bool = False,
 ) -> list[dict[str, Any]]:
     """Every scanned skill resolved by ``agent.skill_utils.resolve_skill_catalog`` (status /
-    load_name / tier / path), visible ones only unless *include_hidden*; cached per session.
+    load_name / tier / path), visible ones only unless *include_hidden*. Filesystem records are
+    cached per profile and search roots; visibility is evaluated for the current execution.
     Resolution runs over ALL files first — skill_view ignores platform/disabled gates when
     collecting candidates, so it asks for hidden rows too. When *skip_disabled* is set, revoked
     rows blocked by platform/environment/app gates are included only when *include_hidden_revoked*
     (or *include_hidden*) is also True."""
-    from agent.skill_utils import (
-        TIER_PROJECT, is_disabled_entry, iter_project_skill_files, iter_skill_index_files, resolve_skill_catalog)
-    cache_key = ("with_disabled" if skip_disabled else "filtered", include_hidden, include_hidden_revoked)
     disabled = set() if skip_disabled else _get_disabled_skill_names()
     roots, _ = skill_search_dirs()
-    signature = _skills_scan_signature([d for _t, d in roots], disabled)
+    cache_key = (str(get_hermes_home()), tuple((tier, str(path)) for tier, path in roots))
+    signature = _skills_scan_signature([d for _t, d in roots], set())
     now = time.monotonic()
-    cached = _SKILLS_CACHE.get(cache_key)
-    # ``environments:`` verdicts (e.g. kanban) change without any file changing: the cached view
-    # holds only while every detector it was filtered with still answers the same. One call reads
-    # each detector once, so a change mid-call cannot split equivalent gates.
-    environment: dict[str, bool] = {}
-    if cached is not None and cached[0] == signature and (now - cached[1]) < _SKILLS_CACHE_TTL_SECONDS and all(
-            skill_matches_environment({"environments": [tag]}, environment) == active for tag, active in cached[3]):
-        # Shallow copies: callers mutate the returned dicts (web_server annotates
-        # s["enabled"]/s["usage"]); handing out cached objects would poison the cache.
-        return [dict(s) for s in cached[2]]
-    root_sigs = (
-        signature[0]
-        if isinstance(signature, tuple) and len(signature) >= 1 and isinstance(signature[0], tuple)
-        and len(signature[0]) == len(roots)
-        else None
+    with _SKILLS_CACHE_LOCK:
+        generation = _SKILLS_CACHE_GENERATION
+        cached = _SKILLS_CACHE.pop(cache_key, None)
+        if cached is not None:
+            _SKILLS_CACHE[cache_key] = cached  # most recently used
+    if cached is not None and cached[0] == signature and (now - cached[1]) < _SKILLS_CACHE_TTL_SECONDS:
+        records = cached[2]
+    else:
+        records = _read_catalog(roots, signature[0], now, generation)
+        # Keep the pre-read signature so a concurrent write is seen on the next lookup.
+        with _SKILLS_CACHE_LOCK:
+            if generation == _SKILLS_CACHE_GENERATION:
+                _SKILLS_CACHE[cache_key] = (signature, now, records)
+                while len(_SKILLS_CACHE) > _SKILLS_CACHE_MAX_ENTRIES:
+                    _SKILLS_CACHE.pop(next(iter(_SKILLS_CACHE)))
+    # Eligibility belongs to the current execution; only filesystem parsing is cached.
+    return _select_catalog(
+        records, disabled, include_hidden, skip_disabled=skip_disabled, include_hidden_revoked=include_hidden_revoked,
     )
-    category_roots = _category_search_dirs()
-    scanned = []
-    for idx, (tier, scan_dir) in enumerate(roots):  # project dirs go through the quarantine chokepoint
-        root_sig = root_sigs[idx] if (root_sigs is not None and tier != TIER_PROJECT) else None
-        root_key = ("_root", tier, str(scan_dir)) if root_sig is not None else None
-        cached_root = _SKILLS_CACHE.get(root_key) if root_key is not None else None
-        if cached_root is not None and cached_root[0] == root_sig and (now - cached_root[1]) < _SKILLS_CACHE_TTL_SECONDS:
-            rows = cached_root[2]
-        else:
-            rows = []
-            _iter = iter_project_skill_files if tier == TIER_PROJECT else lambda d: iter_skill_index_files(d, "SKILL.md")
-            for skill_md in _iter(scan_dir):
-                if any(part in _EXCLUDED_SKILL_DIRS for part in skill_md.parts):
-                    continue
-                try:
-                    frontmatter, description = _memo_parse(
-                        "row", skill_md, _read_skill_text(skill_md)[:4000], _catalog_row_fields)
-                    if not isinstance(description, str):  # memo-shared value: detach it
-                        description = copy.deepcopy(description)
-                    rows.append((
-                        skill_md, frontmatter,
-                        frontmatter.get("name", skill_md.parent.name)[:MAX_NAME_LENGTH],
-                        _truncate_description(description),
-                    ))
-                except (UnicodeDecodeError, PermissionError) as e:
-                    logger.debug("Failed to read skill file %s: %s", skill_md, e)
-                except Exception as e:
-                    logger.debug("Skipping skill at %s: failed to parse: %s", skill_md, e, exc_info=True)
-            if root_key is not None:
-                _SKILLS_CACHE.pop(root_key, None)
-                _SKILLS_CACHE[root_key] = (root_sig, now, rows)
-                root_keys = [k for k in list(_SKILLS_CACHE) if isinstance(k, tuple) and k and k[0] == "_root"]
-                for stale_key in root_keys[:-64]:
-                    _SKILLS_CACHE.pop(stale_key, None)
-        for skill_md, frontmatter, name, description in rows:
-            scanned.append({
-                "name": name,
-                "description": description,
-                "category": _get_category_from_path(skill_md, roots=category_roots), "tier": tier, "root": scan_dir,
-                "path": skill_md, "visible": bool(skill_matches_platform(frontmatter)
-                                                  and skill_matches_environment(frontmatter, environment)
-                                                  and skill_matches_apps(frontmatter))})
-    others, revoked = skill_revocation.split_revoked(scanned, _skills_dir().parent)
-    skills = [{**s, "revoked": ""} for s in resolve_skill_catalog(others)
-              if (s.pop("visible") or include_hidden) and not is_disabled_entry(s, disabled)]
-    if skip_disabled:  # config UIs show revoked ones, marked; first, so a live skill wins a map by name
-        skills[:0] = [{**s, "status": "revoked", "load_name": s["name"], "revoked": notice,
-                       "relative_path": s["path"].parent.relative_to(s["root"]).as_posix()}
-                      for s, notice in revoked if s.pop("visible") or include_hidden or include_hidden_revoked]
-    # Keyed by the signature computed BEFORE the scan: a write racing the scan changes the
-    # signature, so the next call re-scans instead of serving a torn result.
-    _SKILLS_CACHE[cache_key] = (signature, now, skills, tuple(environment.items()))
-    return [dict(s) for s in skills]
 
 
 def find_all_skills(*, skip_disabled: bool = False) -> list[dict[str, Any]]:
