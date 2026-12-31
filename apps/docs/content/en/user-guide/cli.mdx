@@ -226,6 +226,18 @@ Added multiply; pytest isn't installed here, so I ran the tests directly: 2 pass
 
 To keep the divider solid, set `display.cli_separate_status` to `true` in `config.yaml` and restart the CLI. In the modern layout, activity and the session title then share a row above the divider. The row disappears when both are absent. The default is `false`.
 
+In the modern layout, set `display.cli_dividers` in `config.yaml` to choose the dividers for submitted prompts, reasoning, answers, and the composer.
+
+| Value | Transcript | Composer |
+| --- | --- | --- |
+| `fixed` (default) | 40-column rules with the usual block spacing | Full-width rules |
+| `full` | Rules fill the terminal width when printed | Full-width rules |
+| `blank` | Empty rows in place of rules | Full-width rules |
+| `unfenced` | A blank line between blocks | No rules or reserved divider rows |
+| `compact` | Adjacent blocks with no separator rows | No rules or reserved divider rows |
+
+With separate status enabled, provider retries update in place. Otherwise they appear in scrollback. The interactive CLI limits retry progress to five rows per turn and reserves two rows for the final error and detail. The older `display.cli_live_status` option overrides `display.cli_separate_status` when explicitly set.
+
 Set `display.cli_layout: classic` to keep the boxed reasoning and answer panels and the status bar above the input.
 
 In both layouts the answer's prose wraps between words at the window width, so a word is never cut in half at the edge. Code blocks, indented code, tables and links are printed whole, so copying them with the mouse gives the original line; copying a wrapped paragraph includes its line breaks, and `/copy` copies the answer as written. (With `display.final_response_markdown: render`, and for the classic layout's boxed answer when streaming is off, the markdown renderer wraps the answer itself and may split a long link.) Answers already on screen keep the wrapping they were printed with; if you make the window narrower, the terminal re-cuts those older rows. Set `display.answer_wrap: terminal` to print every answer line whole and let the terminal wrap it instead (whole-line mouse copy, but breaks can land inside a word).

@@ -214,6 +214,7 @@ class CLITuiRuntimeMixin:
             print_inline_images(self, _shown_images)
 
         self._program_turn_outcome = None
+        self._retry_progress_rows = 0
         self._agent_running = self._interactive_turn = True
         self._sync_program_status()
         self._sync_program_resume()

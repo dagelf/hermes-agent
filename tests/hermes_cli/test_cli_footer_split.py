@@ -100,14 +100,17 @@ def test_footer_split_clips_from_the_top_when_minimums_overflow():
     assert sizes == [0, 0, 1, 0, 1], "composer-side rows keep their height; the late top row is clipped"
 
 
-@pytest.mark.parametrize("separate, columns", [(None, 80), (False, 80), (True, 80), (True, 30)])
-def test_modern_composer_status_position(monkeypatch, separate, columns):
+@pytest.mark.parametrize("separate, columns, key", [
+    (None, 80, "cli_separate_status"), (False, 80, "cli_separate_status"), (True, 80, "cli_separate_status"),
+    (True, 30, "cli_separate_status"), (True, 80, "cli_live_status"), (False, 80, "cli_live_status"),
+])
+def test_modern_composer_status_position(monkeypatch, separate, columns, key):
     import cli as cli_module
     from hermes_cli.cli_modern_layout import modern_input_rules
     from hermes_constants import get_hermes_home
 
     if separate is not None:
-        (get_hermes_home() / "config.yaml").write_text(f"display:\n  cli_separate_status: {separate}\n")
+        (get_hermes_home() / "config.yaml").write_text(f"display:\n  {key}: {separate}\n")
     monkeypatch.setattr(cli_module, "CLI_CONFIG", cli_module.load_cli_config())
     cli = cli_module.HermesCLI.__new__(cli_module.HermesCLI)
     cli._init_display_options(verbose=None, compact=None)

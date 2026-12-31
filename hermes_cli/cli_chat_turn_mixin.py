@@ -990,8 +990,8 @@ class CLIChatTurnMixin:
             if turn.use_streaming_tts and turn.box_opened and not is_error_response:
                 # Text already printed sentence-by-sentence; just close the box.
                 if modern:
-                    from hermes_cli.cli_modern_layout import closing_separator
-                    _cprint(closing_separator(True))
+                    from hermes_cli.cli_modern_layout import print_separator
+                    print_separator(_cprint, True, closing=True)
                 else:
                     _cprint(f"\n{_ACCENT}╰{'─' * (self._scrollback_box_width() - 2)}╯{_RST}")
             elif already_streamed:
@@ -1058,7 +1058,7 @@ def print_reply_box(cli, response, *, mode=None):
         _resp_color = _maybe_remap_for_light_mode("#CD7F32")
         _resp_text = _maybe_remap_for_light_mode("#FFF8DC")
     if getattr(cli, "_modern_layout", False):
-        from hermes_cli.cli_modern_layout import answer_label, closing_separator
+        from hermes_cli.cli_modern_layout import answer_label, print_separator
         _cprint(answer_label())
         # soft_wrap leaves the row to the terminal (clean copy, ragged edge). With
         # display.answer_wrap: word, prose is broken on word boundaries — raw/strip text
@@ -1078,7 +1078,7 @@ def print_reply_box(cli, response, *, mode=None):
         else:
             ChatConsole().print(_render_final_assistant_content(response, mode=mode),
                                 style=_resp_text, soft_wrap=not _word)
-        _cprint(closing_separator(True))
+        print_separator(_cprint, True, closing=True)
         return
     ChatConsole().print(Panel(
         _render_final_assistant_content(response, mode=mode),

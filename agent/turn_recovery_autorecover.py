@@ -56,6 +56,7 @@ _STOP_HINTS = {
     "cron": "",
 }
 _DEFAULT_STOP_HINT = "send /stop to cancel"
+RECOVERY_WAIT_PREFIX = "⏳ Provider temporarily unavailable — "
 
 
 def auto_recovery_cycles(agent: Any) -> int:
@@ -94,7 +95,7 @@ def ladder_eligible(agent: Any, classified: Any) -> bool:
 
 def ladder_notice(agent: Any, *, wait_s: float, cycle: int, total: int) -> str:
     hint = _stop_hint(agent)
-    text = f"⏳ Provider temporarily unavailable — retrying automatically in {wait_s:.0f}s (cycle {cycle}/{total})"
+    text = f"{RECOVERY_WAIT_PREFIX}retrying automatically in {wait_s:.0f}s (cycle {cycle}/{total})"
     return f"{text}; {hint}" if hint else text
 
 
@@ -366,8 +367,7 @@ def auto_recover_after_exhaustion(
         cycle = _retry.auto_recovery_cycles_used
         wait_s = ladder_wait_seconds(cycle, api_error)
     notice = ladder_notice(agent, wait_s=wait_s, cycle=cycle, total=total)
-    # Durable line on every surface (CLI print, TUI status.update, gateway bubble, api_server SSE)
-    # plus the live wait line (spinner / thinking.delta / activity heartbeat).
+    # Emit both the lifecycle status and live activity. Interactive renderers can show only the live copy.
     agent._emit_diagnostic_status(notice)
     agent._emit_diagnostic_wait(notice)
     logger.warning(
