@@ -5,6 +5,7 @@ rebound onto server.py's globals at install time (method_ctx.bind_module)."""
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import hashlib
 import itertools
 import json
@@ -22,7 +23,7 @@ from .transport import post_frame
 if TYPE_CHECKING:
     _served_profile_homes: set[Path]
     _live_transports: set[Any]
-    _live_transports_lock: threading.Lock
+    _live_transports_lock: threading.Condition
     _stdio_is_rpc_channel: bool
 
     def _active_config_path() -> Path: ...
@@ -1158,34 +1159,42 @@ def _has_broadcast_client() -> bool:
 def _watch_pass() -> None:
     """One tick of the change watcher. A failed skin pass or wake must never end its thread: every push (skin,
     sessions, groups...) runs on it."""
-    with contextlib.suppress(Exception):  # health: allow BLE001 -- the next pass re-reads every skin signature
-        _broadcast_skin_if_changed()
-    _broadcast_watched_changes(attended=_has_broadcast_client())
+    attended = _has_broadcast_client()
+    if attended:
+        with contextlib.suppress(Exception):  # health: allow BLE001 -- the next pass re-reads every skin signature
+            _broadcast_skin_if_changed()
+    _broadcast_watched_changes(attended=attended)
     with contextlib.suppress(Exception):  # health: allow BLE001 -- the driver's own idle poll still runs
         _wake_room_drivers()
 
 
 def _ensure_skin_watcher() -> None:
-    """Start the process's one change watcher (named for its original skin-only duty): cheap
-    on-disk signatures → broadcast events, so changes go live without client polling. Idempotent."""
+    """Run background watches and refresh presentation scans as clients connect."""
+    from agent.memory_provider import spawn_context_thread
+
     global _skin_watcher_started
-    if _skin_watcher_started:
-        return
-    _skin_watcher_started = True
-    # Startup can warm the catalog before the first tick, which otherwise seeds silently.
-    with contextlib.suppress(OSError, RuntimeError):
-        _change_sigs["model_catalog.changed"] = _model_catalog_sig()
-    # Seed the launch home's baseline so only a real change repaints. This runs in the first socket's
-    # profile scope: a sibling's would leave it unset, and the first tick would announce the launch skin.
-    if _last_skin_sig is None:
-        _under_home(str(_launch_home()), _note_skin_broadcast)
-    _note_skin_broadcast()
 
     def _loop() -> None:
         while True:
-            time.sleep(0.5)
             _watch_pass()
-    threading.Thread(target=_loop, name="hermes-change-watcher", daemon=True).start()
+            with _live_transports_lock:
+                _live_transports_lock.wait(timeout=0.5)
+
+    with _live_transports_lock:
+        if _skin_watcher_started:
+            return
+        # Startup can warm the catalog before the first tick, which otherwise seeds silently.
+        with contextlib.suppress(OSError, RuntimeError):
+            _change_sigs["model_catalog.changed"] = _model_catalog_sig()
+        # Seed the launch home's baseline so only a real change repaints. This runs in the first socket's
+        # profile scope: a sibling's would leave it unset, and the first tick would announce the launch skin.
+        if _last_skin_sig is None:
+            _under_home(str(_launch_home()), _note_skin_broadcast)
+        _note_skin_broadcast()
+
+        # Only the background worker leaves the connecting profile scope.
+        contextvars.Context().run(spawn_context_thread, _loop, name="hermes-change-watcher").start()
+        _skin_watcher_started = True
 
 
 def register(server) -> None:

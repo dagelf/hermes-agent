@@ -601,7 +601,7 @@ _server_requests.bind_sinks(lambda frame: write_json(frame), lambda event, sid, 
 # Live WS peer transports (maintained by tui_gateway.ws): the only route for session-less background
 # events, which write_json would otherwise drop on stdio (see _broadcast_global_event).
 _live_transports: set[Transport] = set()
-_live_transports_lock = threading.Lock()
+_live_transports_lock = threading.Condition()
 # True only when real stdout IS the JSON-RPC client channel (``tui_gateway.entry.main``, the stdio TUI).
 # `hermes serve` / dashboard processes speak JSON-RPC over WS only: their stdout is captured into
 # desktop.log, so a peer-less global broadcast (the change watcher keeps ticking after the last WS client
@@ -614,12 +614,14 @@ def register_live_transport(transport: Transport | None) -> None:
     if transport is not None:
         with _live_transports_lock:
             _live_transports.add(transport)
+            _live_transports_lock.notify_all()
 
 
 def unregister_live_transport(transport: Transport | None) -> None:
     """Stop tracking a transport (call on disconnect). Idempotent."""
     with _live_transports_lock:
         _live_transports.discard(transport)
+        _live_transports_lock.notify_all()
     _server_requests.forget(transport)
 
 
