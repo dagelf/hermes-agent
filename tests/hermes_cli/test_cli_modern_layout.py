@@ -148,6 +148,56 @@ def test_status_line_keeps_every_classic_status_bar_field(monkeypatch):
         assert piece in line, (piece, line)
 
 
+@pytest.mark.parametrize("live", [True, False])
+def test_provider_recovery_updates_live_status_and_respects_scrollback_config(monkeypatch, live):
+    from types import SimpleNamespace
+
+    from agent.turn_recovery_autorecover import ladder_notice
+    from cli import HermesCLI
+
+    cli = HermesCLI.__new__(HermesCLI)
+    cli._modern_layout = cli._agent_running = True
+    cli._cli_separate_status = live
+    cli._app = object()
+    monkeypatch.setattr(cli, "_invalidate", lambda: None)
+    printed = []
+    monkeypatch.setattr("cli._cprint", printed.append)
+
+    notices = []
+    for cycle in (1, 2):
+        notice = ladder_notice(SimpleNamespace(platform="cli"), wait_s=15 * cycle, cycle=cycle, total=5)
+        notices.append(notice)
+        cli._agent_status_print(notice)
+        cli._on_thinking(notice)
+        assert cli._spinner_text == notice
+    cli._agent_status_print("Automatic recovery gave up")
+    assert printed == ([] if live else notices) + ["Automatic recovery gave up"]
+
+
+def test_retry_scrollback_keeps_terminal_errors_within_seven_rows(monkeypatch):
+    from cli import HermesCLI
+
+    cli = HermesCLI.__new__(HermesCLI)
+    cli._interactive_turn = True
+    monkeypatch.setattr(cli, "_get_tui_terminal_width", lambda: 90)
+    printed = []
+    monkeypatch.setattr("cli._cprint", printed.append)
+    cli._agent_status_print("🔁 Transient APIConnectionError — rebuilt client, waiting 6s before one last primary attempt.")
+    cli._agent_status_print("⏳ Automatic recovery gave up after 5 cycles.")
+    cli._agent_status_print("⚠️ No response from provider for 900s. Reconnecting...")
+    cli._agent_status_print("⚠️ custom stream drop (RemoteProtocolError) — attempt 1/3 dropped, reconnecting")
+    for _ in range(10):
+        cli._agent_status_print("⚠️  Attempt 1/3 failed: Connection error.")
+        cli._agent_status_print("⏳ Retrying in 2.0s (attempt 1/3)...")
+    cli._agent_status_print("❌ API failed after 3 retries — Connection error.")
+    cli._agent_status_print("   💀 Final error: Connection error.")
+    assert len(printed) == 7
+    assert printed[-2:] == ["❌ API failed after 3 retries — Connection error.", "   💀 Final error: Connection error."]
+    assert all(cli._status_bar_display_width(line) <= 89 for line in printed)
+    cli._agent_status_print("Tool finished.")
+    assert printed[-1] == "Tool finished."
+
+
 @pytest.mark.parametrize("prompt", ["_connection_state", "_secret_state", "_sudo_state", "_clarify_state"])
 def test_tab_never_queues_what_a_prompt_owns(prompt):
     """A connection form's masked field (or any prompt) owns the composer while a turn runs: Tab must
@@ -196,6 +246,70 @@ def test_long_user_message_soft_wraps_so_a_resize_reflows_it(monkeypatch):
         assert any(line.rstrip().endswith("word") and line.count("word") == 60 for line in out[60]), out[60]
 
 
+def test_busy_tab_toggles_a_bounded_preview_of_streamed_text(monkeypatch):
+    from types import SimpleNamespace
+
+    from prompt_toolkit.application import Application
+    from prompt_toolkit.application.current import set_app
+    from prompt_toolkit.buffer import Buffer
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.keys import Keys
+    from prompt_toolkit.layout import BufferControl, Layout, Window
+    from prompt_toolkit.output import DummyOutput
+
+    from cli import HermesCLI
+    from hermes_cli.cli_modern_layout import modern_input_rules
+    from hermes_cli.composer.peek import preview_rows
+
+    cli = HermesCLI.__new__(HermesCLI)
+    cli._modern_layout = cli._agent_running = cli._interactive_turn = cli.show_reasoning = True
+    cli._cli_stream_preview_lines = 2
+    cli.final_response_markdown, cli.show_timestamps = "raw", False
+    cli._reset_stream_state()
+    monkeypatch.setattr("cli._cprint", lambda *_: None)
+    monkeypatch.setattr(cli, "_get_tui_terminal_width", lambda: 80)
+    kb = KeyBindings()
+    modern_input_rules(cli, kb)
+    queue, toggle = [b for b in kb.bindings if b.keys == (Keys.ControlI,)]
+
+    buf = Buffer()
+    with create_pipe_input() as pipe:
+        app = Application(layout=Layout(Window(BufferControl(buffer=buf))), input=pipe, output=DummyOutput())
+        with set_app(app):
+            assert toggle.filter() and not queue.filter()
+            cli._stream_reasoning_delta("first\nsecond\nlatest thought")
+            assert preview_rows(cli) == []
+            toggle.handler(SimpleNamespace(app=app))
+            assert preview_rows(cli) == ["second", "latest thought"]
+            cli._stream_delta("answer in progress")
+            assert preview_rows(cli) == ["second", "latest thought"]
+            toggle.handler(SimpleNamespace(app=app))
+            assert preview_rows(cli) == []
+            buf.text = "next prompt"
+            assert queue.filter() and not toggle.filter()
+
+
+def test_hidden_inline_reasoning_stays_in_the_peek_only(monkeypatch):
+    from cli import HermesCLI
+    from hermes_cli.composer.peek import preview_rows
+
+    cli = HermesCLI.__new__(HermesCLI)
+    cli._modern_layout = cli._agent_running = cli._interactive_turn = cli._cli_stream_preview_open = True
+    cli._cli_stream_preview_lines = 5
+    cli.show_reasoning = False
+    cli._reset_stream_state()
+    printed = []
+    monkeypatch.setattr(cli, "_emit_stream_text", printed.append)
+    monkeypatch.setattr(cli, "_get_tui_terminal_width", lambda: 80)
+
+    cli._stream_delta("<think>private thought</thi")
+    cli._stream_delta("nk>visible answer")
+
+    assert printed == ["visible answer"]
+    assert preview_rows(cli) == ["private thought"]
+
+
 def test_tool_rows_keep_the_classic_tool_emoji():
     """Each finished tool row leads with the same emoji the classic ``┊`` row shows (📖 read, 💻
     terminal…); a failed entry swaps it for the red ✗ so failures stay obvious."""
@@ -228,7 +342,14 @@ def test_refused_skill_write_reads_neutral_not_failed():
     assert _plain(tool_row("skill_manage", {"operations": []}, 1.1, broken)).startswith("✗ ")
 
 
-def test_every_block_is_framed_by_bars_and_blank_lines(monkeypatch):
+@pytest.mark.parametrize("style, width, boundary", [
+    ("fixed", 40, ["", "BAR", "|", "BAR"]),
+    ("full", 73, ["", "BAR", "|", "BAR"]),
+    ("blank", None, ["", "", "|", ""]),
+    ("unfenced", None, ["", "|"]),
+    ("compact", None, ["|"]),
+])
+def test_every_block_respects_the_divider_setting(monkeypatch, style, width, boundary):
     """User message, reasoning and answer each read as: blank line, bar, content, bar, blank line.
     The blank line after a closing bar is paid by whatever prints next (a tool row, the footer)
     and never doubled when the next block opens with its own blank line + bar. Tool rows inside a
@@ -239,9 +360,13 @@ def test_every_block_is_framed_by_bars_and_blank_lines(monkeypatch):
 
     out: list[str] = []
     monkeypatch.setattr(climod, "_cprint", lambda s: out.extend(_plain(s).split("\n")))
+    monkeypatch.setattr(climod, "CLI_CONFIG", {"display": {"cli_dividers": style}})
+    monkeypatch.setattr(climod, "_configure_output_history", lambda **_: None)
+    monkeypatch.setattr(climod, "_terminal_columns", lambda: 73)
+    for name in ("_ACTIVE", "_DIVIDERS", "_GAP_PENDING"):
+        monkeypatch.setattr(layout, name, getattr(layout, name))
     cli = HermesCLI.__new__(HermesCLI)
-    cli._modern_layout, cli.show_timestamps = True, False
-    bar = "─" * 40
+    cli._init_display_options(verbose=None, compact=None)
 
     cli._print_user_message_preview("read the hostname")
     for row in layout.thought_rows(2.0, "Plan the read.", full=True):
@@ -250,17 +375,19 @@ def test_every_block_is_framed_by_bars_and_blank_lines(monkeypatch):
     climod._cprint(layout.completed_tool_line(cli, "terminal", {"command": "echo hi"}, 0.1))
     climod._cprint(layout.answer_label())
     climod._cprint("It is LINUX.")
-    climod._cprint(layout.closing_separator(True))
+    layout.print_separator(climod._cprint, True, closing=True)
     climod._cprint(layout.turn_footer("1.0s"))
 
     rows = [r.rstrip() for r in out]
-    start = rows.index("❯ read the hostname") - 1
-    got = ["BAR" if r == bar else ("" if not r else r.split()[0]) for r in rows[start - 1:]]
-    assert got == ["", "BAR", "❯", "BAR",          # user message
-                   "", "BAR", "Plan", "∴", "BAR",  # reasoning
-                   "", "📖", "💻",                  # tool rows, tight
-                   "", "BAR", "☤", "It", "BAR",    # answer
-                   "", "─"], got                   # footer
+    got = ["BAR" if width and r == "─" * width else ("" if not r else r.split()[0]) for r in rows]
+    split = boundary.index("|")
+    before, after = boundary[:split], boundary[split + 1:]
+    gap = [""] if style != "compact" else []
+    assert got == [*before, "❯", *after,
+                   *before, "Plan", "∴", *after,
+                   *gap, "📖", "💻",
+                   *before, "☤", "It", *after,
+                   *gap, "─"]
 
 
 # ── display.answer_wrap ─────────────────────────────────────────────────────────────────────
