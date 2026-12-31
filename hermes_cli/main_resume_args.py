@@ -5,6 +5,46 @@ import os
 import sys
 
 
+def resolve_workspace_key() -> str | None:
+    """Use the Git root or current directory for workspace-scoped resume."""
+    from hermes_cli._subprocess_compat import bounded_git_probe
+
+    # GIT_DIR/GIT_WORK_TREE may explicitly select the user's workspace.
+    top = bounded_git_probe(["git", "rev-parse", "--show-toplevel"], timeout=5, env=os.environ)
+    if top:
+        return os.path.abspath(top)
+    try:
+        return os.getcwd()
+    except OSError:
+        return None
+
+
+def select_compatible_resume(args) -> None:
+    """Resolve --last to an ordinary session ID."""
+    from agent.session_source import CLI_FAMILY_SOURCES
+    from hermes_cli.main import _resolve_workspace_key, _session_db
+
+    explicit = getattr(args, "resume", None)
+    continued = getattr(args, "continue_last", None)
+    if not getattr(args, "resume_last", False):
+        raise SystemExit("--all requires --last.")
+    if explicit or continued:
+        raise SystemExit("Use --last separately from --resume, --session, or --continue.")
+
+    if getattr(args, "in_dir", None):
+        apply_in_dir(args)
+        args.in_dir = os.getcwd()
+    workspace = None if getattr(args, "resume_all", False) else _resolve_workspace_key()
+    with _session_db() as db:
+        rows = db.search_sessions(
+            source=sorted(CLI_FAMILY_SOURCES | {"tui"}), workspace_key=workspace,
+            limit=1, skip_launch_stubs=True,
+        ) if db is not None else []
+    if not rows:
+        raise SystemExit("No saved sessions found. Use 'hermes chat --last --all' to include other workspaces.")
+    args.resume = rows[0]["id"]
+
+
 def apply_in_dir(args) -> None:
     """--in DIR: chdir first so workspace-scoped lookups key off DIR; pins the session there."""
     in_dir = getattr(args, "in_dir", None)
