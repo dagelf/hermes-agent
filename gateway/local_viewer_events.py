@@ -52,14 +52,21 @@ def wire(turn, agent) -> dict:
     agent.tool_result_metadata_callback = lambda call_id, name, args, result: stored_result_metadata(
         turn, call_id, name, args, result)
     owner = getattr(turn, "_approval_owner", None)
+    live = owner[0].sessions.get(owner[1]) if owner is not None else None
     if owner is not None:
         from gateway.session_usage import seed_compression_count
-        seed_compression_count(owner[0].sessions.get(owner[1]), agent)
-    if show_reasoning(turn) or _config_default_launch():
+        seed_compression_count(live, agent)
+    stream = getattr(live, 'event_stream', None)
+    if show_reasoning(turn) or _config_default_launch() or (stream is not None and stream.wants_reasoning_peek()):
         # A reasoning sink makes the agent ask the provider for reasoning; each delta re-checks the
         # session's display so /reasoning show|hide applies mid-turn.
-        agent.reasoning_callback = lambda text: (
-            publish("reasoning.delta", {"text": str(text or "")}) if show_reasoning(turn) else None)
+        def reasoning_delta(text):
+            if show_reasoning(turn):
+                publish("reasoning.delta", {"text": str(text or "")})
+            elif stream is not None and stream.wants_reasoning_peek():
+                stream.publish_reasoning_peek(owner, str(text or ""))
+
+        agent.reasoning_callback = reasoning_delta
     # The desktop window bridges (preview/terminal/window reads, preview actions, desktop_ui events).
     previous[_DESKTOP_UI_TOKEN] = local_desktop_ui.wire(turn, agent)
     return previous

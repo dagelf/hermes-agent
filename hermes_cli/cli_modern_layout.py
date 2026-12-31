@@ -551,22 +551,18 @@ def modern_input_rules(cli, kb):
     from prompt_toolkit.layout import FormattedTextControl, Window
 
     from hermes_cli.cli_footer_split import FooterSplit
+    from hermes_cli.composer.peek import preview_window, visible
 
     fenced = _DIVIDERS not in ("unfenced", "compact")
     separate = not fenced or getattr(cli, "_cli_separate_status", False)
 
+    def separate_status() -> bool:
+        return separate or visible(cli)
+
     def activity_height() -> int:
-        if not separate or _activity_running(cli) or cli._get_status_bar_session_title():
+        if not separate_status() or _activity_running(cli) or cli._get_status_bar_session_title():
             return cli._tui_input_rule_height("top")
         return 0
-
-    top = Window(FormattedTextControl(lambda: _render_safely(lambda c: top_rule_fragments(c, separate=separate), cli)),
-                 height=activity_height, wrap_lines=False)
-    if separate and fenced:
-        divider = Window(char="─", height=lambda: cli._tui_input_rule_height("top"), style=rule_style)
-        top = FooterSplit([top, divider])
-    bottom = Window(char="─", height=lambda: cli._tui_input_rule_height("bottom") if fenced else 0,
-                    style=rule_style)
 
     def _can_queue() -> bool:
         from prompt_toolkit.application import get_app
@@ -589,4 +585,16 @@ def modern_input_rules(cli, kb):
         buf.reset(append_to_history=True)
         event.app.invalidate()
 
-    return top, bottom
+    def activity(c):
+        return top_rule_fragments(c, separate=separate_status())
+
+    rows = [Window(FormattedTextControl(lambda: _render_safely(activity, cli)),
+                   height=activity_height, wrap_lines=False)]
+    if getattr(cli, "_cli_stream_preview_lines", 0):
+        rows.append(preview_window(cli, kb))
+    if fenced:
+        rows.append(Window(char="─", height=lambda: cli._tui_input_rule_height("top") if separate_status() else 0,
+                           style=rule_style))
+    bottom = Window(char="─", height=lambda: cli._tui_input_rule_height("bottom") if fenced else 0,
+                    style=rule_style)
+    return FooterSplit(rows), bottom

@@ -2056,6 +2056,12 @@ display:
   cli_separate_status: false  # Modern CLI: move live status above a solid composer divider.
   cli_dividers: fixed  # fixed | full | blank | unfenced | compact
   cli_live_status: null  # Optional compatibility override for cli_separate_status.
+  cli_stream_preview_lines: 5  # Modern CLI: empty-prompt Tab toggles this many reasoning lines (0 disables)
+  cli_stream_preview_keys:     # Modern CLI: shortcuts apply with an empty prompt
+    toggle: tab
+    full_height: alt+f
+    scroll_up: alt+up
+    scroll_down: alt+down
 
   # Tool progress display level (CLI, gateway, and the TUI/Desktop tool feed)
   #   off:     Silent — no tool activity shown, just the final response

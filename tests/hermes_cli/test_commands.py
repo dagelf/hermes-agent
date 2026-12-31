@@ -102,6 +102,11 @@ class TestCommandRegistry:
 # ---------------------------------------------------------------------------
 
 
+def test_thinking_resolves_to_reasoning():
+    assert resolve_command("/thinking") is resolve_command("/reasoning")
+
+
+
 # ---------------------------------------------------------------------------
 # Derived dicts (backwards compat)
 # ---------------------------------------------------------------------------

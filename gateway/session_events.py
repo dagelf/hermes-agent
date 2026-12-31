@@ -74,6 +74,10 @@ class Overtaken(Exception):
 REPLAY_MAX_BYTES = 256 * 1024
 
 
+def _takes_reasoning_peek(transport):
+    return getattr(transport, 'cli_reasoning_peek', False) is True
+
+
 class SessionEvents:
     def __init__(self):
         self.lock = MemoryLock('session_events', threading.RLock())  # in-memory only: the loop takes it
@@ -181,6 +185,19 @@ class SessionEvents:
         now. A later publish or attach finds them gone and starts a new epoch, as after eviction."""
         with self.lock:
             event_replay.release_key(self._key)
+
+    def wants_reasoning_peek(self):
+        return any(_takes_reasoning_peek(transport) for transport in self.fanout.transports())
+
+    def publish_reasoning_peek(self, owner, text):
+        """Deliver only to opted-in viewers of the active turn, outside the replay log."""
+        authority, session_id, generation = owner
+        with self.lock:
+            if authority.executing.get(session_id) != generation:
+                return
+            frame = {'jsonrpc': '2.0', 'method': 'event', 'params': {
+                **self.execution, 'type': 'reasoning.delta', 'session_id': session_id, 'payload': {'text': text}}}
+            self.fanout.write(frame, only=_takes_reasoning_peek)
 
     def watermark(self):
         with self.lock:
