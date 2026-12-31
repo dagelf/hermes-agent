@@ -499,9 +499,10 @@ def test_a_failing_skin_pass_does_not_end_the_watcher_thread(monkeypatch):
     monkeypatch.setattr(server, "_skin_watcher_started", False)
     monkeypatch.setattr(server, "_note_skin_broadcast", lambda: None)
     monkeypatch.setattr(server, "_broadcast_skin_if_changed", boom)
+    monkeypatch.setattr(server, "_stdio_is_rpc_channel", True)
     monkeypatch.setattr(server, "_broadcast_watched_changes", lambda **_k: None)
     monkeypatch.setattr(server, "_wake_room_drivers", lambda: None)
-    monkeypatch.setattr(server.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(server._live_transports_lock, "wait", lambda timeout: True)
     monkeypatch.setattr(server.threading, "Thread", lambda target, **_k: SimpleNamespace(
         start=lambda: started.append(target)))
     server._ensure_skin_watcher()
