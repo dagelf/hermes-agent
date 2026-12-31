@@ -493,6 +493,10 @@ When the parked branch has **uncommitted changes** (dirty tree), Hermes does **n
 
 ### Local commits on the target branch
 
+In this fork, `updates.parked_branch_strategy: update_in_place` also protects local commits on `main`. Use the `main` channel with the official repository as `origin` and your fork as a separate push remote. When histories diverge, `hermes update` tags the old tip and merges `origin/main` locally. A conflict stops the update. Publishing the result to the fork is a separate push.
+
+With the default `switch` strategy, the following recovery behavior applies.
+
 Commits made directly on the update target (`main`) stop fast-forwards once upstream moves, and the checkout cannot tell them apart from an upstream force-push, so the update resets `main` to `origin/main`. Before the reset it saves the old HEAD as `refs/hermes-update-backups/diverged-main-<stamp>-<sha>` and prints that ref along with how many commits leave the branch. `git log origin/main..<ref>` lists them; `git branch <name> <ref>` or `git cherry-pick` brings them back. Re-running the installer over an existing checkout (`install.sh` / `install.ps1`, which desktop bootstrap does) writes the same refs. Whenever `hermes update` writes one, it keeps the ten newest per kind and drops any older than 30 days. To carry patches across updates, keep them on a custom branch with `updates.parked_branch_strategy: update_in_place` instead.
 
 ### Local changes on non-interactive updates

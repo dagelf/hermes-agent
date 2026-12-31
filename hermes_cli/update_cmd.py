@@ -849,15 +849,14 @@ def _reconcile_diverged_checkout(git_cmd, branch: str, pre_pull_sha, *, target_r
 
     The caller must first establish that HEAD is not an ancestor of the update target; ordinary
     fast-forward failures (locks, object transport errors) must never reach this destructive path.
-    Merge on a custom branch (local commits survive) or reset --hard on the same branch after
-    parking the old HEAD behind a rescue ref. ``sys.exit(1)`` on failure."""
-    # A custom branch (local commits atop origin/<branch>) also can't ff, and reset --hard
-    # would discard that work: merge instead, stop on conflict.
+    Merge on custom branches and on main when explicitly maintained in place.
+    Otherwise park the old HEAD behind a rescue ref before resetting."""
     merge_ref = target_ref if target_ref is not None else f"origin/{branch}"
     _cur_branch = (_git_run(git_cmd, ["branch", "--show-current"]).stdout or "").strip()
-    if _cur_branch and _cur_branch != branch:
+    if _cur_branch and (_cur_branch != branch or (
+            branch == "main" and _updates_config().get("parked_branch_strategy") == "update_in_place")):
         print(
-            f"  ⚠ Checkout is on custom branch '{_cur_branch}' — "
+            f"  ⚠ Updating '{_cur_branch}' in place — "
             f"merging origin/{branch} instead of resetting so local commits survive...")
         # Keep the recovery tag lightweight so tag.gpgSign can't stall the update waiting for an editor.
         _git_run(git_cmd, ["-c", "tag.gpgSign=false", "tag", f"pre-update-{_time.strftime('%Y%m%d-%H%M%S')}"])

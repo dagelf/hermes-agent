@@ -83,6 +83,34 @@ def test_hermes_update_keeps_local_commit_behind_a_rescue_ref(
     assert "1 commit(s) not on origin/main" in out
 
 
+@pytest.mark.parametrize("conflict", [False, True])
+def test_main_update_in_place_preserves_both_sides(diverged_checkout, monkeypatch, conflict):
+    checkout, local_sha = diverged_checkout
+    monkeypatch.setattr(update_cmd._m(), "PROJECT_ROOT", checkout)
+    monkeypatch.setattr(update_cmd, "_updates_config", lambda: {"parked_branch_strategy": "update_in_place"})
+    _git(checkout, "config", "user.name", "test")
+    _git(checkout, "config", "user.email", "test@example.invalid")
+    if conflict:
+        local_sha = _commit(checkout, "upstream-only.txt", "local\n")
+
+    def pull():
+        update_cmd._pull_updates(
+            GIT, "main", None, prompt_for_restore=False, gw_input_fn=None,
+            discard_local_changes=False, keep_stash=False)
+
+    if conflict:
+        with pytest.raises(SystemExit):
+            pull()
+        assert _git(checkout, "rev-parse", "HEAD").stdout.strip() == local_sha
+        assert (checkout / "upstream-only.txt").read_text() == "local\n"
+    else:
+        pull()
+        assert _git(checkout, "rev-parse", "HEAD^1").stdout.strip() == local_sha
+        assert _git(checkout, "rev-parse", "HEAD^2").stdout == _git(checkout, "rev-parse", "origin/main").stdout
+    assert (checkout / "local-fix.txt").exists()
+    assert not _git(checkout, "status", "--porcelain").stdout
+
+
 @pytest.fixture()
 def fast_forward_checkout(tmp_path):
     """A checkout whose HEAD is strictly behind origin/main."""
