@@ -260,6 +260,7 @@ from typing import Optional
 from hermes_cli.disk_full import survives_full_disk
 from hermes_cli.main_ignored_config import run_command
 from hermes_cli.main_resume_args import apply_in_dir as _apply_in_dir
+from hermes_cli.main_resume_args import resolve_workspace_key as _resolve_workspace_key
 
 
 def _require_tty(command_name: str) -> None:
@@ -1038,24 +1039,6 @@ def _confirm_startup_expensive_model_override(args) -> None:
         raise SystemExit(1)
 
 
-def _resolve_workspace_key() -> Optional[str]:
-    """The current workspace identity for cwd-scoped resume.
-
-    Git repo root when CWD is inside a repo (so all sessions across its
-    subdirs/worktrees group together), else the CWD itself. Returns None when
-    neither can be determined — callers fall back to the global MRU then.
-    """
-    from hermes_cli._subprocess_compat import bounded_git_probe
-    # The user's own environment: a GIT_DIR/GIT_WORK_TREE pair names the workspace they resume in.
-    top = bounded_git_probe(["git", "rev-parse", "--show-toplevel"], timeout=5, env=os.environ)
-    if top:
-        return os.path.abspath(top)
-    try:
-        return os.getcwd()
-    except Exception:
-        return None
-
-
 @contextlib.contextmanager
 def _session_db():
     """Yield main's read-only session reads over a storage interface reader on the current profile's store, or None
@@ -1393,6 +1376,9 @@ _CHAT_PASSTHROUGH = (
 def cmd_chat(args):
     """Run interactive chat CLI."""
     from hermes_cli.stream_json import stream_json_requested
+    if getattr(args, "resume_last", False) or getattr(args, "resume_all", False):
+        from hermes_cli.main_resume_args import select_compatible_resume
+        select_compatible_resume(args)
     # stream-json and the --safe-mode / --ignore-user-config bypass keep the transport client; the
     # classic CLI (interactive, -q/-Q) is main's HermesCLI with a gateway-backed agent (gateway_agent.py).
     if stream_json_requested(args) or _bypass_chat_launch(args):
@@ -2104,7 +2090,7 @@ def _coalesce_session_name_args(argv: list) -> list:
         "desktop", "gui", "claw", "plugins", "security", "acp", "webhook", "peer",
         "memory", "dump", "debug", "backup", "import", "completion", "logs", "usage",
     }
-    _SESSION_FLAGS = {"-c", "--continue", "-r", "--resume"}
+    _SESSION_FLAGS = {"-c", "--continue", "-r", "--resume", "--session"}
     if _SESSION_FLAGS.intersection(argv):  # the active memory provider registers ``hermes <name>``
         from plugins.memory import active_memory_provider_commands
         _SUBCOMMANDS |= active_memory_provider_commands()
