@@ -13,6 +13,7 @@ import { FloatBox } from './appChrome.js'
 import { BillingOverlay } from './billingOverlay.js'
 import { ConnectionSetupOverlay } from './connectionSetupOverlay.js'
 import { ConnectorsOverlay } from './connectorsOverlay.js'
+import { EndpointModelPicker } from './endpointModelPicker.js'
 import { SecretPrompt, SudoPrompt, VaultCodePrompt, VaultSaveLoginPrompt, VaultUnlockPrompt } from './maskedPrompt.js'
 import { ModelPicker } from './modelPicker.js'
 import { OverlayHint } from './overlayControls.js'
@@ -342,21 +343,42 @@ export function FloatingOverlays({
   }
 
   if (overlay.modelPicker) {
-    const initialRefresh = typeof overlay.modelPicker === 'object' && overlay.modelPicker.refresh === true
+    const options = typeof overlay.modelPicker === 'object' ? overlay.modelPicker : {}
+    const close = () => patchOverlayState({ modelPicker: false })
 
     widgets.push({
       id: 'model-picker',
       render: width => (
         <FloatBox color={theme.color.border}>
-          <ModelPicker
-            gw={gw}
-            initialRefresh={initialRefresh}
-            maxWidth={width}
-            onCancel={() => patchOverlayState({ modelPicker: false })}
-            onSelect={onModelSelect}
-            sessionId={sid}
-            t={theme}
-          />
+          {options.endpoint && sid ? (
+            <EndpointModelPicker
+              baseUrl={options.endpoint.baseUrl}
+              gw={gw}
+              key={`${sid}:${options.endpoint.provider ?? ''}:${options.endpoint.baseUrl ?? ''}`}
+              maxWidth={width}
+              onCancel={options.endpoint.fromPicker ? () => patchOverlayState({ modelPicker: true }) : close}
+              onSelect={onModelSelect}
+              provider={options.endpoint.provider}
+              sessionId={sid}
+              t={theme}
+            />
+          ) : (
+            <ModelPicker
+              gw={gw}
+              initialRefresh={options.refresh === true}
+              maxWidth={width}
+              onCancel={close}
+              onEndpoint={
+                sid && gw.isCanonical
+                  ? (baseUrl, provider) =>
+                      patchOverlayState({ modelPicker: { endpoint: { baseUrl, provider, fromPicker: true } } })
+                  : undefined
+              }
+              onSelect={onModelSelect}
+              sessionId={sid}
+              t={theme}
+            />
+          )}
         </FloatBox>
       )
     })

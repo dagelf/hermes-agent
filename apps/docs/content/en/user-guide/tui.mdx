@@ -299,6 +299,12 @@ Sessions are shared between the TUI and the classic CLI — both write to the sa
 
 See [Sessions](sessions.mdx) for lifecycle, search, compression, and export.
 
+## Browse models from an endpoint
+
+Open `/model` and choose **New endpoint** to enter an OpenAI-compatible base URL. For an existing endpoint, choose **Refresh endpoint** in its model list or press Ctrl+R with the endpoint highlighted. Refresh reads the live `/models` catalog using the endpoint's configured credentials. Type to filter the catalog, then press Enter to save the selected model and use it for future turns in this thread.
+
+You can also open the catalog directly with `/model --endpoint http://localhost:8000/v1` or `--base-url`. New URLs need a catalog that can be read without a key. The picker shows context length, maximum output tokens, and supported parameters when the endpoint advertises them.
+
 ## How the TUI talks to its gateway
 
 By default the TUI attaches to the agent's shared gateway, the same process that serves `hermes chat`, the Desktop app and your messaging platforms. When no gateway is running, the TUI starts one; a gateway started this way stops itself after it has been idle for a while. It also [keeps the environment of the shell that started it](configuration.mdx#gateway-starting-shell). The TUI connects to it over a local WebSocket (`/api/ws`) that speaks the `hermes-gateway-v1` protocol, with a single-use ticket from the attach step. There is nothing to configure. Other local programs attach the same way with [`hermes gateway attach --json`](../reference/cli-commands.md#local-runtime-discovery-and-startup).
