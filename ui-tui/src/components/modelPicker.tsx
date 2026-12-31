@@ -19,6 +19,7 @@ import { asRpcResult, rpcErrorMessage } from '../lib/rpc.js'
 import type { Theme } from '../theme.js'
 
 import {
+  endpointActions,
   filterModelRows,
   filterProviderRows,
   pickerProviderRows,
@@ -33,6 +34,7 @@ import { chipRowProps, clampOverlayWidth } from './overlayPrimitives.js'
 const VISIBLE = 12
 const MIN_WIDTH = 40
 const MAX_WIDTH = 90
+const REFRESH_ENDPOINT = ''
 
 /** Rows of the effort step (step 3/3): the shared ladder, the off state, then
  *  "keep current" (empty value = no `--reasoning` flag on the emitted command).
@@ -112,11 +114,12 @@ export function ModelPicker({
   initialRefresh = false,
   maxWidth,
   onCancel,
+  onEndpoint,
   onSelect,
   sessionId,
   t
 }: ModelPickerProps) {
-  const [providers, setProviders] = useState<ModelOptionProvider[]>([])
+  const [providers, setProviders] = useState<ModelOptionProvider[]>(() => (onEndpoint ? endpointActions([]) : []))
   const [currentModel, setCurrentModel] = useState('')
   const [persistGlobal, setPersistGlobal] = useState(false)
   const [providerIdx, setProviderIdx] = useState(0)
@@ -159,20 +162,17 @@ export function ModelPicker({
   )
   const provider = filteredProviderRows[providerIdx]?.provider
   const models = useMemo(() => filterModelRows(provider?.models ?? [], modelFilter), [provider, modelFilter])
+  const endpointUrl = onEndpoint && provider?.is_user_defined ? provider.api_url : undefined
+  const refreshHint = endpointUrl ? ' · Ctrl+R refresh endpoint' : ''
   const reasoningRows = reasoningPickerRows(pickerOffersPersistent(provider, pendingModel))
 
   const applyOptions = (result: ModelOptionsResult, opening: boolean) => {
-    const next = result.providers ?? []
+    const next = onEndpoint ? endpointActions(result.providers ?? []) : (result.providers ?? [])
     setProviders(next)
     setCurrentModel(String(result.model ?? ''))
 
     if (opening) {
-      setProviderIdx(
-        Math.max(
-          0,
-          next.findIndex(p => p.is_current)
-        )
-      )
+      setProviderIdx(Math.max(0, next.findIndex(p => p.is_current)))
       setModelIdx(0)
       setStage('provider')
       return
@@ -493,9 +493,23 @@ export function ModelPicker({
       return
     }
 
+    const refreshRow = stage === 'model' && models[modelIdx] === REFRESH_ENDPOINT
+
+    if (endpointUrl && provider && ((key.ctrl && ch === 'r') || (key.return && refreshRow))) {
+      onEndpoint?.(endpointUrl, provider.slug)
+
+      return
+    }
+
     if (key.return) {
       if (stage === 'provider') {
         if (!provider) {
+          return
+        }
+
+        if (!provider.slug && onEndpoint) {
+          onEndpoint()
+
           return
         }
 
@@ -579,7 +593,7 @@ export function ModelPicker({
     }
 
     // Disconnect (Ctrl+D): only in provider stage, only for authenticated providers.
-    if (key.ctrl && ch === 'd' && stage === 'provider' && provider?.authenticated !== false) {
+    if (key.ctrl && ch === 'd' && stage === 'provider' && provider?.slug && provider.authenticated !== false) {
       const fullProviderIdx = providerIndexAfterClearingFilter(providerRows, provider)
 
       if (fullProviderIdx >= 0) {
@@ -603,19 +617,10 @@ export function ModelPicker({
     return <Text color={t.color.muted}>{M.loading}</Text>
   }
 
-  if (err) {
+  if ((err && !onEndpoint) || !providerRows.length) {
     return (
       <Box flexDirection="column">
-        <Text color={t.color.label}>{C.error(err)}</Text>
-        <OverlayHint t={t}>{M.escQCancelHint}</OverlayHint>
-      </Box>
-    )
-  }
-
-  if (!providers.length) {
-    return (
-      <Box flexDirection="column">
-        <Text color={t.color.muted}>{M.noProviders}</Text>
+        <Text color={err ? t.color.label : t.color.muted}>{err ? C.error(err) : M.noProviders}</Text>
         <OverlayHint t={t}>{M.escQCancelHint}</OverlayHint>
       </Box>
     )
@@ -710,8 +715,12 @@ export function ModelPicker({
   // ── Provider selection stage ─────────────────────────────────────────
   if (stage === 'provider') {
     const rows = filteredProviderRows.map(({ provider: p, name }) => {
+      if (!p.slug) {
+        return `+ ${name}`
+      }
+
       const authMark = p.authenticated === false ? '○' : p.is_current ? '*' : '●'
-      const modelCount = p.total_models ?? p.models?.length ?? 0
+      const modelCount = p.total_models ?? p.models?.filter(Boolean).length ?? 0
 
       const suffix =
         p.authenticated === false
@@ -745,7 +754,7 @@ export function ModelPicker({
           {filter ? `${C.filter(filter)}▎` : M.provider.filterHint}
         </Text>
         <Text color={t.color.label} wrap="truncate-end">
-          {provider?.warning ? M.provider.warning(provider.warning) : ' '}
+          {err ? C.error(err) : provider?.warning ? M.provider.warning(provider.warning) : ' '}
         </Text>
         <Text color={t.color.muted} wrap="truncate-end">
           {offset > 0 ? C.moreAbove(offset) : ' '}
@@ -787,7 +796,7 @@ export function ModelPicker({
         <Text color={t.color.muted} wrap="truncate-end">
           {persistLine}
         </Text>
-        <OverlayHint t={t}>{M.provider.hint}</OverlayHint>
+        <OverlayHint t={t}>{M.provider.hint + refreshHint}</OverlayHint>
       </Box>
     )
   }
@@ -862,6 +871,14 @@ export function ModelPicker({
         const row = items[i]
         const idx = offset + i
 
+        if (row === REFRESH_ENDPOINT) {
+          return (
+            <Text {...chipRowProps(t, modelIdx === idx)} key="refresh-endpoint" wrap="truncate-end">
+              {modelIdx === idx ? '▸ ' : '  '}Refresh endpoint
+            </Text>
+          )
+        }
+
         if (!row) {
           return !models.length && i === 0 ? (
             <Text color={t.color.muted} key="empty" wrap="truncate-end">
@@ -913,7 +930,7 @@ export function ModelPicker({
       <Text color={t.color.muted} wrap="truncate-end">
         {persistLine}
       </Text>
-      <OverlayHint t={t}>{models.length ? M.modelStage.hint : M.modelStage.emptyHint}</OverlayHint>
+      <OverlayHint t={t}>{(models.length ? M.modelStage.hint : M.modelStage.emptyHint) + refreshHint}</OverlayHint>
     </Box>
   )
 }
@@ -924,6 +941,7 @@ interface ModelPickerProps {
   initialRefresh?: boolean
   maxWidth?: number
   onCancel: () => void
+  onEndpoint?: (baseUrl?: string, provider?: string) => void
   onSelect: (value: string) => void
   sessionId: string | null
   t: Theme

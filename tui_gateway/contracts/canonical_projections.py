@@ -48,6 +48,7 @@ class EndpointModel(Result):
 
 class ModelEndpointParams(CanonicalSessionParams):
     base_url: str = Field(min_length=1, max_length=2048)
+    provider: str | None = Field(default=None, min_length=1, max_length=256)
     model: EndpointModel | None = None
 
 

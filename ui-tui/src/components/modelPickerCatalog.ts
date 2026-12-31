@@ -24,6 +24,14 @@ export interface PickerCursor {
   providerSlug: string
 }
 
+/** Include actions before filtering, so live catalog updates can reanchor the cursor by identity. */
+export function endpointActions(providers: ModelOptionProvider[]): ModelOptionProvider[] {
+  return [
+    { slug: '', name: 'New endpoint', models: [] },
+    ...providers.map(p => (p.is_user_defined && p.api_url ? { ...p, models: ['', ...(p.models ?? [])] } : p))
+  ]
+}
+
 export function pickerProviderRows(providers: ModelOptionProvider[]): ProviderRow[] {
   const names = providerDisplayNames(providers)
 
